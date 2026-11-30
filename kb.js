@@ -257,7 +257,7 @@
 
   function groupHTML(g) {
     var body = g.kind === 'matrix' ? matrixHTML(g) : g.kind === 'table' ? tableHTML(g) : g.kind === 'price' ? priceTableHTML(g) : listHTML(g);
-    return '<section class="card mt-3 kb-group">' +
+    return '<section class="card mt-3 kb-group" id="kb-' + esc(g.id) + '">' +
       '<div class="card-head"><div><h3>' + esc(g.title) + ' <span class="tag">' + esc(g.product) + '</span></h3><div class="sub">' + esc(g.desc) + '</div></div>' +
       '<span class="tiny muted nowrap">官方更新 ' + esc(g.updated) + '</span></div>' +
       (g.kind === 'matrix' || g.kind === 'table' || g.kind === 'price' ? '<div class="kb-scroll-hint">' + icon('arrow') + '<span>左右滑动查看完整报价</span></div>' : '') +
@@ -272,10 +272,16 @@
     var q = CD.ui.kbQuery || '';
     var filter = CD.ui.kbFilter || 'all';
     return '<div class="page-head"><div><h2>腾讯云 / WorkBuddy 官方报价知识库</h2>' +
-        '<p class="sub">把腾讯云服务器（CVM）与 WorkBuddy 企业版的官方报价摘成一张表：CVM 每个机型按核数的月价 / 包年 / 3 年 / 5 年价与按量价，折扣口径，WorkBuddy 订阅价与加量包。报价前先在这里核对，再回到官方页面确认最新价格。</p></div>' +
+        '<p class="sub">第一张卡就是 <b>按核数的 CVM 机型价目</b>（' + CVM.rows.length + ' 个配置）：每个机型的不同核数、内存对应多少钱；后面是折扣口径、按量计费和 WorkBuddy 订阅价。报价前先在这里核对，再回到官方页面确认最新价格。</p></div>' +
         '<div class="page-actions"><a class="btn btn-outline" href="' + SOURCES.cvmCalc.url + '" target="_blank" rel="noopener">' + icon('calc') + '打开官方价格计算器</a></div>' +
       '</div>' +
       '<div class="callout kb-warn">' + icon('alert') + '<div><b>价格会调整。</b>本页是 ' + SNAPSHOT_DATE + ' 从官方文档摘录的快照，仅用于报价口径参考；成交前以官方定价页、价格计算器与当期账单为准。</div></div>' +
+      '<div class="kb-quicknav">' +
+        '<button class="chip is-active" type="button" data-action="kb-jump" data-target="kb-cvm-instances">CVM 机型价目 ' + CVM.rows.length + ' 个</button>' +
+        '<button class="chip" type="button" data-action="kb-jump" data-target="kb-cvm-cn">包年包月折扣</button>' +
+        '<button class="chip" type="button" data-action="kb-jump" data-target="kb-cvm-payg">按量计费</button>' +
+        '<button class="chip" type="button" data-action="kb-jump" data-target="kb-wb-plans">WorkBuddy 订阅价</button>' +
+      '</div>' +
       '<div class="kpis kpis-3">' +
         '<div class="stat"><div class="stat-label">可查机型配置</div><div class="stat-value">' + CVM.rows.length + ' 个</div><div class="stat-foot">' + CVM.families.length + ' 个机型系列 · 按核数分档</div></div>' +
         '<div class="stat"><div class="stat-label">覆盖产品</div><div class="stat-value">2 类</div><div class="stat-foot">腾讯云 CVM · WorkBuddy 企业版</div></div>' +
@@ -296,6 +302,11 @@
   CD.ui.kbQuery = CD.ui.kbQuery || '';
   CD.ui.kbFilter = CD.ui.kbFilter || 'all';
   CD.ui.kbFamily = CD.ui.kbFamily || (CVM.families.indexOf('标准型SA9') >= 0 ? '标准型SA9' : 'all');
+
+  CD.actions['kb-jump'] = function (el) {
+    var target = document.getElementById(el.getAttribute('data-target') || '');
+    if (target) target.scrollIntoView({ block: 'start' });
+  };
 
   CD.actions['kb-filter'] = function (el) {
     CD.ui.kbFilter = el.getAttribute('data-k') || 'all';
@@ -323,7 +334,10 @@
 
   CD.register('kb', {
     title: '报价知识库', crumb: '工作台 / 报价知识库', render: renderKB,
-    actions: function () { return '<a class="btn btn-outline" href="' + SOURCES.wbBilling.url + '" target="_blank" rel="noopener">' + icon('file') + '<span class="btn-label">WorkBuddy 官方计费</span></a>'; }
+    actions: function () {
+      return '<button class="btn btn-primary" type="button" data-action="kb-jump" data-target="kb-cvm-instances">' + icon('calc') + '<span class="btn-label">查机型价 ' + CVM.rows.length + ' 个</span></button>' +
+        '<a class="btn btn-outline" href="' + SOURCES.wbBilling.url + '" target="_blank" rel="noopener">' + icon('file') + '<span class="btn-label">WorkBuddy 官方计费</span></a>';
+    }
   });
 
   CD.kb = { snapshotDate: SNAPSHOT_DATE, sources: SOURCES, groups: GROUPS, cvm: CVM };

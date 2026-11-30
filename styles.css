@@ -1015,3 +1015,11 @@ img, svg { vertical-align: middle; }
   .kb-family { width: 100%; }
   .kb-family .select { flex: 1; width: auto; }
 }
+
+.kb-quicknav { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 14px; }
+.kb-quicknav .chip { min-height: 32px; }
+.kb-group { scroll-margin-top: 84px; }
+@media (max-width: 680px) {
+  .kb-quicknav { gap: 6px; }
+  .kb-quicknav .chip { flex: 1 1 auto; justify-content: center; }
+}

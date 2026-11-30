@@ -540,7 +540,7 @@
           '<div class="section-title"><span class="idx">2</span>价格与成本<span class="hint">都用含税金额</span></div>' +
           '<div class="form-grid">' +
             '<div class="field"><label for="fList">标价（含税）<span class="req">*</span></label><div class="input-affix"><input class="input num" id="fList" type="number" min="0" step="100" value="' + d.listAmount + '" data-q="listAmount"><span class="affix">元</span></div></div>' +
-            '<div class="field"><label for="fCost">厂商成本（含税）<span class="req">*</span></label><div class="input-affix"><input class="input num" id="fCost" type="number" min="0" step="100" value="' + d.unitCost + '" data-q="unitCost"><span class="affix">元</span></div></div>' +
+            '<div class="field"><label for="fCost">厂商成本（含税）<span class="req">*</span></label><div class="input-affix"><input class="input num" id="fCost" type="number" min="0" step="100" value="' + d.unitCost + '" data-q="unitCost"><span class="affix">元</span></div><span class="help">不确定成本？<a href="#/kb">按机型 / 核数查官方价</a></span></div>' +
             '<div class="field span-2"><label for="fDiscount">成交折扣</label><div class="range-row"><input id="fDiscount" type="range" min="40" max="110" step="0.5" value="' + Math.round(d.discount * 1000) / 10 + '" data-q="discountPct"><div class="input-affix" style="width:104px"><input class="input num" type="number" min="40" max="110" step="0.5" value="' + Math.round(d.discount * 1000) / 10 + '" data-q="discountPct"><span class="affix">%</span></div></div><span class="help">折扣 = 成交价 ÷ 标价。低于底价会进 G1 审批。</span></div>' +
             '<div class="field"><label for="fDelivery">交付成本</label><div class="input-affix"><input class="input num" id="fDelivery" type="number" min="0" step="100" value="' + d.deliveryCost + '" data-q="deliveryCost"><span class="affix">元</span></div><span class="help">实施、迁移、驻场等人力</span></div>' +
             '<div class="field"><label for="fTarget">目标净利率</label><div class="input-affix"><input class="input num" id="fTarget" type="number" min="0" max="90" step="1" value="' + Math.round(d.targetMargin * 1000) / 10 + '" data-q="targetMarginPct"><span class="affix">%</span></div><span class="help">底价按它反推，公司红线 ' + fmtPct(s.minMargin, 0) + '</span></div>' +
@@ -846,7 +846,8 @@
   CD.register('quote', {
     title: '报价引擎', crumb: '工作台 / 报价引擎', render: renderQuote,
     actions: function () {
-      return '<button class="btn btn-outline" type="button" data-action="reset-draft">' + icon('refresh') + '<span class="btn-label">重置示例</span></button>' +
+      return '<a class="btn btn-outline" href="#/kb">' + icon('book') + '<span class="btn-label">查机型价</span></a>' +
+        '<button class="btn btn-outline" type="button" data-action="reset-draft">' + icon('refresh') + '<span class="btn-label">重置示例</span></button>' +
         '<a class="btn btn-primary" href="#/quotes">' + icon('file') + '<span class="btn-label">报价单台账</span></a>';
     }
   });
