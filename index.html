@@ -37,6 +37,7 @@
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.7-6"/><path d="M20 4v5h-5"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></symbol>
   <symbol id="i-warning" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.2"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m8 5 7 7-7 7"/></symbol>
 </svg>
 
@@ -63,6 +64,10 @@
       <a class="nav-item" href="#/report" data-view="report"><svg><use href="#i-report"/></svg><span>诊断报告</span></a>
       <a class="nav-item" href="#/settings" data-view="settings"><svg><use href="#i-settings"/></svg><span>规则与设置</span></a>
     </nav>
+
+    <a class="bridge-chip" id="bridgeChip" href="#/settings" data-status="checking" title="本机能力服务：选题抓取 / 大模型 / 真实发布">
+      <span class="dot" aria-hidden="true"></span><span id="bridgeText">本机服务检测中</span>
+    </a>
 
     <div class="sidebar-foot">
       <div class="workspace">

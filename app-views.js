@@ -548,7 +548,7 @@
 
     var biliTitle = fitTitle(topic + '｜云代理商把一单净收入算清楚的 3 个步骤', 80);
     var biliBody = fitBody(
-      '【开场 · 0:00–0:20】\n画面：一份被红笔改过的 Excel 报价表。\n口播：' + hook + ' 今天用 ' + product + ' 的一个真实场景，把' + topic + '拆开讲。\n\n' +
+      '【开场 · 0:00–0:20】\n画面：一份被红笔改过的 Excel 报价表。\n口播：' + hook + ' 今天用 ' + product + ' 的一个典型场景，把' + topic + '拆开讲。\n\n' +
       '【第一部分 · 0:20–1:30】' + ps[0] + '\n把标价、成本、返佣、预付、账期和税放进同一个算式，先反推最低成交价，再决定让几个点。\n\n' +
       '【第二部分 · 1:30–2:40】' + ps[1] + '\n续费不是到期前一周才做的事。90 天锁报价、60 天确认预算、30 天出三档方案、7 天催回签，每一步都留记录。\n\n' +
       '【第三部分 · 2:40–3:40】' + ps[2] + '\n低于底线的报价自动进 G1 审批，审批意见和价格快照一起留痕。销售离职，客户和口径都还在。\n\n' +
@@ -616,13 +616,14 @@
         { k: '人群', v: audience },
         { k: '钩子', v: hook },
         { k: '支点', v: ps.join('；') },
-        { k: '案例', v: '80 人研发团队续费，净利率从 9.8% 拉回 16%' },
+        { k: '案例', v: '同规模团队续费前重算底价，避开了负毛利订单（示例口径）' },
         { k: '反差', v: '报价不是越低越容易签，低于底线的单子越做越亏' },
         { k: '清单', v: '算底价 → 出三档 → 走 G1 审批 → 锁有效期' },
         { k: '改写', v: 'B站脚本 / 抖音口播 / 小红书图文 / 视频号口播' },
         { k: '标签', v: tags.join(' ') },
         { k: '检查', v: '标题不超限 · 同题同日去重 · 发布登录态有效' }
       ],
+      generator: 'template',
       variants: [
         variant('bilibili', biliTitle, biliBody, tags),
         variant('douyin', dyTitle, dyBody, tags),
@@ -636,46 +637,212 @@
     return v.title + '\n\n' + v.body + '\n\n' + v.tags.join(' ');
   }
 
+  var contentBusy = false;
+  var topicState = {
+    query: '腾讯云 代理商 续费', source: 'all', items: [], loading: false,
+    error: '', fetchedAt: '', matchedCount: 0, industryCount: 0, picked: null, _display: []
+  };
+  CD.topics = topicState;
+  var SAMPLE_TOPICS = [
+    { title: '续费季报价：先算清底价，再谈折扣', source: '内置示例', reason: '示例', description: '用目标净利率反推最低成交价，讲清标价、返佣、账期和预付怎么一起算。' },
+    { title: '客户拿竞品报价压价，三档报价怎么让', source: '内置示例', reason: '示例', description: '标准 / 推荐 / 底线三档怎么排，让到哪一档必须走 G1 审批。' },
+    { title: '账期从 30 天拉到 90 天，净收入少了多少', source: '内置示例', reason: '示例', description: '把资金占用换算成钱，解释为什么账期越长底价越高。' },
+    { title: '销售离职，客户台账和报价口径怎么交接', source: '内置示例', reason: '示例', description: '价格快照、审批留痕、续费提醒，三样东西让客户不跟着人走。' },
+    { title: 'WorkBuddy 企业版续费，增购坐席怎么算净收入', source: '内置示例', reason: '示例', description: '续费 + 增购同时发生，按坐席和返佣拆一遍净收入。' }
+  ];
+
+  function fmtFeedDate(s) {
+    if (!s) return '';
+    var d = new Date(s);
+    if (Number.isNaN(d.getTime())) return String(s).slice(0, 16);
+    var mm = String(d.getMonth() + 1).padStart(2, '0');
+    var dd = String(d.getDate()).padStart(2, '0');
+    return mm + '-' + dd + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  function renderTopicList() {
+    if (topicState.loading) {
+      return '<div class="topic-empty">' + icon('refresh') + '<span>正在抓取 IT之家 / 钛媒体 / Hacker News…</span></div>';
+    }
+    var display = topicState.items.length ? topicState.items : SAMPLE_TOPICS;
+    topicState._display = display;
+    var out = '';
+    if (topicState.error) {
+      out += '<div class="risk-box risk-warn" style="margin-bottom:10px">' + icon('alert') + '<div><b>实时抓取失败：</b>' + esc(topicState.error) + '。下面先用内置示例选题顶上。</div></div>';
+    } else if (!topicState.items.length) {
+      out += '<div class="callout" style="margin-bottom:10px">' + icon('alert') + '<div>' + (CD.bridge.online() ? '还没有抓取。输入关键词，点「抓取选题」。' : '本机服务未连接，下面是内置示例选题（不是实时抓取）；<a href="#/settings">启动 bridge 后可抓取当天新闻</a>。') + '</div></div>';
+    } else {
+      var note = '抓取于 ' + fmtFeedDate(topicState.fetchedAt) + ' · 关键词命中 ' + topicState.matchedCount + ' 条';
+      if (!topicState.matchedCount) note += ' · 没有完全匹配，以下为行业相关选题';
+      out += '<div class="topic-note">' + esc(note) + '</div>';
+    }
+    out += '<div class="topic-list">' + display.map(function (t, i) {
+      var cls = t.reason === '关键词命中' ? 'tag-ok' : t.reason === '行业相关' ? 'tag-accent' : t.reason === '海外热帖' ? 'tag' : 'tag-warn';
+      var title = t.link ? '<a href="' + esc(t.link) + '" target="_blank" rel="noopener">' + esc(t.title) + '</a>' : esc(t.title);
+      return '<div class="topic-item"><div class="grow">' +
+        '<div class="topic-meta"><span class="tag ' + cls + '">' + esc(t.reason || '示例') + '</span><span>' + esc(t.source || '') + '</span>' + (t.pubDate ? '<span>· ' + esc(fmtFeedDate(t.pubDate)) + '</span>' : '') + '</div>' +
+        '<div class="topic-title">' + title + '</div>' +
+        (t.description ? '<div class="topic-desc">' + esc(t.description) + '</div>' : '') +
+        '</div><button class="btn btn-outline btn-sm" type="button" data-action="use-topic" data-i="' + i + '">用这个选题</button></div>';
+    }).join('') + '</div>';
+    return out;
+  }
+
+  function renderTopicRadar() {
+    var online = CD.bridge.online();
+    var pill = topicState.loading ? statusPill('抓取中', 'st-neutral') : online ? statusPill('实时抓取', 'st-accent') : statusPill('未连接', 'st-neutral');
+    return '<div class="card" id="topicRadar"><div class="card-head"><div><h3>选题雷达</h3><div class="sub">抓取今天能写的云 / AI 行业选题，点一条直接带进生成器</div></div>' + pill + '</div>' +
+      '<div class="card-body">' +
+        '<div class="topic-controls">' +
+          '<input class="input" id="topicQuery" value="' + esc(topicState.query) + '" placeholder="关键词，如：腾讯云 代理商 续费" aria-label="选题关键词">' +
+          '<select class="select" id="topicSource" aria-label="选题来源">' +
+            '<option value="all"' + (topicState.source === 'all' ? ' selected' : '') + '>全部来源</option>' +
+            '<option value="ithome"' + (topicState.source === 'ithome' ? ' selected' : '') + '>IT之家</option>' +
+            '<option value="tmtpost"' + (topicState.source === 'tmtpost' ? ' selected' : '') + '>钛媒体</option>' +
+            '<option value="hn"' + (topicState.source === 'hn' ? ' selected' : '') + '>Hacker News</option>' +
+          '</select>' +
+          '<button class="btn btn-primary" type="button" data-action="fetch-topics"' + (topicState.loading ? ' disabled' : '') + '>' + icon('refresh') + (topicState.loading ? '抓取中…' : '抓取选题') + '</button>' +
+        '</div>' +
+        '<div class="chips" style="margin-top:8px">' + ['续费季', '腾讯云 代理', 'WorkBuddy', 'AI Agent', '企业采购'].map(function (q) {
+          return '<button class="chip" type="button" data-action="suggest-topic" data-q="' + esc(q) + '">' + esc(q) + '</button>';
+        }).join('') + '</div>' +
+        '<div class="mt-3">' + renderTopicList() + '</div>' +
+        '<p class="help mt-2">来源：IT之家 RSS、钛媒体 RSS、Hacker News Algolia（经本机服务抓取，不经过第三方代理）。抓取只取标题、来源与摘要，正文由你或模型重新写。</p>' +
+      '</div></div>';
+  }
+
+  function adaptLLMPack(pack, input, meta) {
+    var platforms = ['bilibili', 'douyin', 'xhs', 'channels'];
+    var variants = platforms.map(function (key) {
+      var p = Seed.platforms[key];
+      var v = pack.variants[key];
+      return {
+        key: key,
+        title: v.title,
+        body: v.body,
+        tags: v.tags || [],
+        visual: v.visual,
+        titleLimit: p.titleLimit,
+        bodyLimit: p.bodyLimit,
+        titleCut: !!v.titleCut,
+        bodyCut: !!v.bodyCut,
+        dedupeKey: today() + '|' + key + '|' + input.topic.toLowerCase()
+      };
+    });
+    return {
+      id: 'pack_' + Date.now().toString(36),
+      createdAt: H.nowTime(),
+      date: today(),
+      topic: input.topic,
+      product: input.product,
+      audience: input.audience,
+      tone: input.tone,
+      hook: pack.hook,
+      points: pack.points && pack.points.length ? pack.points : splitPoints(input.points),
+      master: pack.master,
+      variants: variants,
+      generator: 'llm',
+      model: meta && meta.model || '',
+      assumptions: pack.assumptions || []
+    };
+  }
+
+  function persistPack(pack) {
+    contentPack = pack;
+    Store.state.content.drafts.unshift(pack);
+    if (Store.state.content.drafts.length > 8) Store.state.content.drafts.length = 8;
+    Store.save();
+  }
+
+  var PLAN_STATUS_META = {
+    planned: ['待生成', 'tag-warn'],
+    generated: ['已生成', 'tag-accent'],
+    assisted: ['待确认', 'tag-warn'],
+    published: ['已发布', 'tag-ok']
+  };
+
+  function renderContentPlan() {
+    var rows = Store.ensureContentPlan(7);
+    var todayISO = today();
+    var generated = 0, done = 0;
+    var list = rows.map(function (r) {
+      var st = Store.planStatus(r);
+      if (st === 'generated') generated++;
+      if (st === 'published') done++;
+      var p = Seed.platforms[r.platform] || { name: r.platform, mark: '?', cls: '' };
+      var meta = PLAN_STATUS_META[st] || PLAN_STATUS_META.planned;
+      var isToday = r.date === todayISO;
+      return '<div class="plan-row' + (isToday ? ' is-today' : '') + '">' +
+        '<div class="plan-date"><strong>' + esc(r.date.slice(5)) + '</strong><span>' + esc(r.weekday) + (isToday ? ' · 今天' : '') + '</span></div>' +
+        '<div class="plan-platform"><span class="pf-mark ' + p.cls + '">' + p.mark + '</span><span>' + esc(p.name) + '</span></div>' +
+        '<div class="plan-topic"><strong>' + esc(r.topic) + '</strong><div class="plan-points">' + (r.points || []).map(function (x) { return esc(x); }).join(' · ') + '</div></div>' +
+        '<div class="plan-status"><span class="tag ' + meta[1] + '">' + meta[0] + '</span></div>' +
+        '<div class="plan-actions">' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="plan-shuffle" data-plan="' + esc(r.id) + '"' + (contentBusy ? ' disabled' : '') + '>' + icon('refresh') + '换一个</button>' +
+          '<button class="btn btn-outline btn-sm" type="button" data-action="plan-generate" data-plan="' + esc(r.id) + '"' + (contentBusy ? ' disabled' : '') + '>' + icon('spark') + (st === 'generated' || st === 'published' ? '重新生成' : '生成这条') + '</button>' +
+        '</div></div>';
+    }).join('');
+    var todayRow = rows[0];
+    var todayP = todayRow ? Seed.platforms[todayRow.platform] : null;
+    return '<div class="card mt-4" id="contentPlan"><div class="card-head"><div><h3>每日发布计划</h3><div class="sub">未来 7 天每天发什么主题、发到哪个平台；点「生成这条」直接带进下面的生成器，发布后台账自动回写状态。</div></div>' +
+      '<span class="tag tag-strong">' + (todayRow ? '今天 · ' + esc(todayP ? todayP.name : '') + ' · ' + (PLAN_STATUS_META[Store.planStatus(todayRow)] || PLAN_STATUS_META.planned)[0] : '') + '</span></div>' +
+      '<div class="card-body"><div class="plan-list">' + list + '</div>' +
+      '<p class="help mt-2">平台按日期在 B站 / 抖音 / 小红书 / 视频号 之间轮换，主题来自内置选题池；已生成 ' + generated + ' 天 · 已发布 ' + done + ' 天。「换一个」换主题，生成后状态变「已生成」，发布并确认后台账标记「已发布」。</p></div></div>';
+  }
+
   function renderContent() {
     var st = Store.state;
     if (!contentPack) contentPack = st.content.drafts[0] || null;
     var ledger = st.content.ledger;
     var failed = ledger.filter(function (x) { return x.status === 'failed'; }).length;
     var published = ledger.filter(function (x) { return x.status === 'published'; }).length;
+    var assisted = ledger.filter(function (x) { return x.status === 'assisted'; }).length;
+    var aiReady = CD.bridge.ai();
+    var online = CD.bridge.online();
+    var canPublish = CD.bridge.canPublish();
+    var model = aiReady ? (CD.bridge.info.llm.model || '模型') : '';
+    var genBadge = aiReady ? '<span class="tag tag-ok">AI · ' + esc(model) + '</span>' : '<span class="tag">模板生成</span>';
 
     var packHTML = '';
     if (contentPack) {
-      packHTML = '<div class="card mt-4"><div class="card-head"><div><h3>内容包 · ' + esc(contentPack.topic) + '</h3><div class="sub">' + esc(contentPack.product) + ' · ' + esc(contentPack.tone) + ' · 生成于 ' + esc(contentPack.date) + ' ' + esc(contentPack.createdAt) + '</div></div><span class="tag tag-accent">4 个平台已改写</span></div>' +
-        '<div class="card-body"><div class="callout" style="margin-bottom:12px">' + icon('spark') + '<div><b>母版钩子：</b>' + esc(contentPack.hook) + '<br><span class="muted">三个支点：' + contentPack.points.map(function (p) { return '「' + esc(p) + '」'; }).join(' ') + '</span></div></div>' +
+      packHTML = '<div class="card mt-4" id="contentPack"><div class="card-head"><div><h3>内容包 · ' + esc(contentPack.topic) + '</h3><div class="sub">' + esc(contentPack.product) + ' · ' + esc(contentPack.tone) + ' · 生成于 ' + esc(contentPack.date) + ' ' + esc(contentPack.createdAt) + '</div></div>' +
+        (contentPack.generator === 'llm' ? '<span class="tag tag-ok">AI 生成 · ' + esc(contentPack.model || '模型') + '</span>' : '<span class="tag">模板生成</span>') + '</div>' +
+        '<div class="card-body">' +
+        (contentPack.llmError ? '<div class="risk-box risk-warn" style="margin-bottom:10px">' + icon('alert') + '<div>AI 生成失败，已回退模板：' + esc(contentPack.llmError) + '</div></div>' : '') +
+        '<div class="callout" style="margin-bottom:12px">' + icon('spark') + '<div><b>母版钩子：</b>' + esc(contentPack.hook) + '<br><span class="muted">三个支点：' + contentPack.points.map(function (p) { return '「' + esc(p) + '」'; }).join(' ') + '</span></div></div>' +
         (contentPack.master && contentPack.master.length ? '<details class="master-box"><summary>母版 10 段（选题到发布检查）</summary><div class="master-grid">' +
           contentPack.master.map(function (m) { return '<div><span>' + esc(m.k) + '</span><strong>' + esc(m.v) + '</strong></div>'; }).join('') +
         '</div></details>' : '') +
+        (!online ? '<div class="risk-box risk-warn" style="margin-bottom:12px">' + icon('alert') + '<div>本机服务未连接：点发布会记一条模拟台账，不会真正发到平台。<a href="#/settings">去连接</a></div></div>' : (!canPublish ? '<div class="risk-box risk-warn" style="margin-bottom:12px">' + icon('alert') + '<div>当前连接的服务没有找到 Chrome：抓取与大模型可用，真实发布需在本机启动 bridge 并登录平台。<a href="#/settings">去设置</a></div></div>' : '')) +
         '<div class="platform-grid">' +
           contentPack.variants.map(function (v) {
             var p = Seed.platforms[v.key];
-            var dupe = Store.publishedContent(v.dedupeKey);
+            var entry = Store.contentByKey(v.dedupeKey);
             var titleLen = charLen(v.title), bodyLen = charLen(v.body);
+            var stateLabel = entry ? (entry.status === 'assisted' ? '已打开发布页 · 待确认' : (entry.mode === 'bridge' ? '已真实发布 · 台账去重' : '模拟发布 · 台账去重')) : '未发布';
             return '<div class="platform-card">' +
               '<div class="platform-head"><span class="pf-mark ' + p.cls + '">' + p.mark + '</span><span class="name">' + p.name + '</span><span class="limit">标题 ≤' + p.titleLimit + ' · 正文 ≤' + p.bodyLimit + '</span></div>' +
               '<div class="platform-body">' +
                 '<div class="ttl">' + esc(v.title) + '</div>' +
                 '<div class="row wrap" style="gap:8px"><span class="counter' + (titleLen > p.titleLimit ? ' over' : '') + '">标题 ' + titleLen + '/' + p.titleLimit + '</span><span class="counter' + (bodyLen > p.bodyLimit ? ' over' : '') + '">正文 ' + bodyLen + '/' + p.bodyLimit + '</span>' + (v.titleCut || v.bodyCut ? '<span class="tag tag-warn">已按上限改写</span>' : '<span class="tag tag-ok">未超限</span>') + '</div>' +
                 '<div class="body-text">' + esc(v.body) + '</div>' +
-                '<div class="visual-tip">' + icon('spark') + '<span><b>配图建议：</b>' + esc(v.visual) + '</span></div>' +
+                '<div class="visual-tip">' + icon('spark') + '<span><b>配图建议：</b>' + esc(v.visual || '按平台比例出一张报价表截图，突出底价数字。') + '</span></div>' +
                 '<div class="tags">' + v.tags.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' +
               '</div>' +
-              '<div class="platform-foot"><span class="ok">' + (dupe ? '今日已发布 · 台账去重' : '未发布') + '</span><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-action="copy-content" data-platform="' + v.key + '">' + icon('copy') + '复制</button><button class="btn btn-primary btn-sm" type="button" data-action="publish-content" data-platform="' + v.key + '"' + (dupe ? ' disabled' : '') + '>' + icon('send') + '模拟发布</button></div></div>' +
+              '<div class="platform-foot"><span class="ok">' + esc(stateLabel) + '</span><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-action="copy-content" data-platform="' + v.key + '">' + icon('copy') + '复制</button><button class="btn btn-primary btn-sm" type="button" data-action="publish-content" data-platform="' + v.key + '"' + ((entry || (online && !canPublish)) ? ' disabled' : '') + '>' + icon('send') + (entry ? '已记录' : (canPublish ? '真实发布' : (online ? '发布需本机 Chrome' : '模拟发布'))) + '</button></div></div>' +
             '</div>';
           }).join('') +
         '</div>' +
-        '<p class="help mt-3">发布走的是模拟通道：真实上线时接 social-auto-upload / 小红书 MCP，登录态失效的进异常队列；去重键为「日期 + 平台 + 选题」，同一天同一选题不会重复发。</p>' +
+        '<p class="help mt-3">真实发布由本机服务打开 Chrome 发布页并自动填入标题与正文，最后一步需要在浏览器里确认；抖音、视频号要先选择视频。每次发布会留一条台账，待确认的记录可以手动标记已发布。</p>' +
         '</div></div>';
     } else {
-      packHTML = '<div class="card mt-4"><div class="content-empty">' + icon('send') + '<div>还没有内容包。填上面的选题，30 秒生成四平台版本。</div></div></div>';
+      packHTML = '<div class="card mt-4"><div class="content-empty">' + icon('send') + '<div>还没有内容包。先从上面挑一个选题，或自己填，30 秒生成四平台版本。</div></div></div>';
     }
 
-    return '<div class="page-head"><div><h2>内容自动发布</h2><p class="sub">一个选题，按 B站 / 抖音 / 小红书 / 视频号各自的字段上限改写成四条内容；发布进台账、自动去重，失败的进异常队列。</p></div><div class="page-actions"><span class="tag">已发布 ' + published + ' · 异常 ' + failed + '</span></div></div>' +
-      '<div class="card" id="contentForm"><div class="card-head"><div><h3>生成内容包</h3><div class="sub">模板化生成，不调用外部 LLM；发布通道为模拟，台账真实落盘</div></div><span class="tag tag-strong">10 段内容结构</span></div>' +
+    return '<div class="page-head"><div><h2>每日内容计划与发布</h2><p class="sub">每天发什么主题、发到 B站 / 抖音 / 小红书 / 视频号哪个平台：先看 7 天计划，再一键生成母版与四平台版本，最后进发布台账。</p></div><div class="page-actions"><span class="tag">已发布 ' + published + ' · 待确认 ' + assisted + ' · 异常 ' + failed + '</span></div></div>' +
+      renderContentPlan() +
+      renderTopicRadar() +
+      '<div class="card mt-4" id="contentForm"><div class="card-head"><div><h3>生成内容包</h3><div class="sub">选题 → 母版 10 段 → 四平台改写；当前：' + (aiReady ? 'AI · ' + esc(model) : '模板') + '</div></div>' + genBadge + '</div>' +
         '<div class="card-body"><div class="form-grid">' +
           '<div class="field"><label for="cTopic">选题<span class="req">*</span></label><input class="input" id="cTopic" value="' + esc(contentInput.topic) + '" data-c="topic"></div>' +
           '<div class="field"><label for="cProduct">产品线</label><input class="input" id="cProduct" value="' + esc(contentInput.product) + '" data-c="product"></div>' +
@@ -683,21 +850,137 @@
           '<div class="field"><label for="cTone">语气</label><select class="select" id="cTone" data-c="tone"><option' + (contentInput.tone === '实战复盘' ? ' selected' : '') + '>实战复盘</option><option' + (contentInput.tone === '避坑清单' ? ' selected' : '') + '>避坑清单</option><option' + (contentInput.tone === '案例拆解' ? ' selected' : '') + '>案例拆解</option></select></div>' +
           '<div class="field span-2"><label for="cPoints">三个支点（一行一个）</label><textarea class="textarea" id="cPoints" data-c="points" placeholder="一行一个卖点">' + esc(contentInput.points) + '</textarea><span class="help">会分别落进四个平台的正文结构，不会写空话。</span></div>' +
         '</div>' +
-        '<div class="row mt-3"><button class="btn btn-primary" type="button" data-action="generate-content">' + icon('spark') + '生成四平台内容</button><span class="help">小红书标题 20 字上限、视频号 16 字，超了自动改写。</span></div>' +
+        '<div class="row mt-3 generator-actions"><button class="btn btn-primary" type="button" data-action="generate-content"' + (contentBusy ? ' disabled' : '') + '>' + icon('spark') + (contentBusy ? '生成中…' : (aiReady ? 'AI 生成内容包' : '生成四平台内容')) + '</button><span class="help">' + (aiReady ? '由本机服务调用 ' + esc(model) + '，密钥不进网页' : (online ? '未配置模型，用内置模板 · ' : '本机服务未连接，用内置模板 · ') + '<a href="#/settings">设置</a>') + '</span></div>' +
         '</div></div>' +
       packHTML +
-      '<div class="card mt-4"><div class="card-head"><div><h3>发布台账</h3><div class="sub">每次发布留一条记录，同一选题同日同平台只发一次</div></div></div>' +
+      '<div class="card mt-4"><div class="card-head"><div><h3>发布台账</h3><div class="sub">真实发布、待确认、模拟与失败分开记，同一选题同日同平台只发一次</div></div></div>' +
         '<div class="table-wrap"><table class="data-table"><thead><tr><th>日期</th><th>平台</th><th>标题</th><th>状态</th><th>去重键</th><th class="actions">操作</th></tr></thead><tbody>' +
           ledger.map(function (x) {
             var p = Seed.platforms[x.platform] || { name: x.platform, mark: '?', cls: '' };
+            var status = x.status === 'failed' ? statusPill('失败', 'st-danger') : x.status === 'assisted' ? statusPill('待确认', 'st-warn') : x.mode === 'bridge' ? statusPill('已真实发布', 'st-ok') : statusPill('模拟发布', 'st-info');
+            var act = '';
+            if (x.status === 'failed') {
+              act = x.mode === 'bridge'
+                ? '<button class="btn btn-outline btn-sm" data-action="copy-ledger" data-id="' + x.id + '">' + icon('copy') + '复制文案</button>'
+                : '<button class="btn btn-outline btn-sm" data-action="retry-content" data-id="' + x.id + '">' + icon('refresh') + '重试</button>';
+            } else if (x.status === 'assisted') {
+              act = '<button class="btn btn-primary btn-sm" data-action="mark-content" data-id="' + x.id + '">' + icon('check') + '标记已发布</button>';
+            } else if (x.mode !== 'bridge') {
+              act = '<button class="btn btn-ghost btn-sm" data-action="delete-content" data-id="' + x.id + '">删除</button>';
+            } else {
+              act = '<span class="tiny muted">—</span>';
+            }
             return '<tr><td class="nowrap">' + esc(x.date) + '</td><td class="nowrap"><span class="row"><span class="pf-mark ' + p.cls + '" style="width:20px;height:20px;border-radius:4px;font-size:12px">' + p.mark + '</span>' + esc(p.name) + '</span></td>' +
-              '<td>' + esc(x.title) + (x.error ? '<div class="sub-cell" style="color:var(--danger)">' + esc(x.error) + '</div>' : '') + '</td>' +
-              '<td>' + (x.status === 'published' ? statusPill('已发布', 'st-ok') : statusPill('失败', 'st-danger')) + '</td>' +
+              '<td>' + esc(x.title) + ((x.note || x.error) ? '<div class="sub-cell">' + esc(x.error || x.note) + '</div>' : '') + '</td>' +
+              '<td>' + status + '</td>' +
               '<td class="mono tiny muted">' + esc(x.dedupeKey) + '</td>' +
-              '<td class="actions">' + (x.status === 'failed' ? '<button class="btn btn-outline btn-sm" data-action="retry-content" data-id="' + x.id + '">' + icon('refresh') + '重试</button>' : '<span class="tiny muted">—</span>') + '</td></tr>';
+              '<td class="actions">' + act + '</td></tr>';
           }).join('') +
-          (ledger.length ? '' : '<tr><td colspan="6"><div class="empty"><div class="ico">' + icon('send') + '</div><h4>台账还是空的</h4><p>生成内容包并模拟发布一条，台账就会出现记录。</p></div></td></tr>') +
+          (ledger.length ? '' : '<tr><td colspan="6"><div class="empty"><div class="ico">' + icon('send') + '</div><h4>台账还是空的</h4><p>生成内容包后点一次发布，台账就会出现记录。</p></div></td></tr>') +
         '</tbody></table></div></div>';
+  }
+
+  CD.actions['fetch-topics'] = async function () {
+    var q = (($('#topicQuery') || {}).value || '').trim() || '腾讯云 代理商 续费';
+    var src = ($('#topicSource') || {}).value || 'all';
+    topicState.query = q; topicState.source = src; topicState.loading = true; topicState.error = '';
+    refresh();
+    try {
+      var info = await CD.bridge.check(true);
+      if (!info) throw new Error('本机服务未连接：先运行 node bridge/server.mjs');
+      var data = await CD.bridge.call('/topics?q=' + encodeURIComponent(q) + '&limit=10&source=' + encodeURIComponent(src), { timeout: 45000 });
+      topicState.items = data.items || [];
+      topicState.fetchedAt = data.fetchedAt || '';
+      topicState.matchedCount = data.matchedCount || 0;
+      topicState.industryCount = data.industryCount || 0;
+      topicState.error = '';
+      if (!topicState.items.length) topicState.error = '没有抓到选题，换个关键词再试';
+    } catch (e) {
+      topicState.items = [];
+      topicState.error = e.message || '抓取失败';
+    }
+    topicState.loading = false;
+    refresh();
+    if (topicState.error) toast(topicState.error, 'err');
+    else toast('抓到 ' + topicState.items.length + ' 条选题');
+  };
+
+  CD.actions['suggest-topic'] = function (el) {
+    var q = el.getAttribute('data-q') || '';
+    var input = $('#topicQuery');
+    if (input) input.value = q;
+    topicState.query = q;
+    topicState.source = 'all';
+    CD.actions['fetch-topics']();
+  };
+
+  CD.actions['use-topic'] = function (el) {
+    var i = Number(el.getAttribute('data-i'));
+    var t = (topicState._display || [])[i];
+    if (!t) return;
+    contentInput.topic = t.title;
+    topicState.picked = t;
+    var input = $('#cTopic');
+    if (input) input.value = t.title;
+    var form = $('#contentForm');
+    if (form) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    toast('已带入选题：' + t.title);
+  };
+
+  function syncPlanToForm(row) {
+    contentInput = {
+      topic: row.topic,
+      product: row.product || 'WorkBuddy 企业版',
+      audience: row.audience || '10–50 人的云代理商',
+      points: (row.points || []).join('\n'),
+      tone: row.tone || '实战复盘'
+    };
+    topicState.picked = null;
+  }
+
+  function generatePack(planId) {
+    if (contentBusy) return;
+    contentBusy = true;
+    refresh();
+    var finished = false;
+    function finish(pack, msg, type) {
+      if (finished) return; finished = true;
+      contentBusy = false;
+      persistPack(pack);
+      if (planId) Store.markPlanGenerated(planId, pack);
+      refresh();
+      if (planId && !/AI 生成失败|连接失败/.test(msg)) {
+        var node = $('#contentPack');
+        if (node) node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      toast(msg, type);
+    }
+    var start = CD.bridge.online() ? Promise.resolve(CD.bridge.info) : CD.bridge.check(true);
+    start.then(function (info) {
+      if (info && info.llm && info.llm.configured) {
+        return CD.bridge.call('/generate', {
+          method: 'POST', timeout: 70000,
+          body: {
+            topic: contentInput.topic, product: contentInput.product, audience: contentInput.audience,
+            points: splitPoints(contentInput.points), tone: contentInput.tone,
+            news: topicState.picked ? [{ title: topicState.picked.title, source: topicState.picked.source }] : []
+          }
+        }).then(function (res) {
+          var pack = adaptLLMPack(res.pack, contentInput, res);
+          finish(pack, 'AI 内容包已生成 · ' + (res.model || '模型'), 'ok');
+        }).catch(function (err) {
+          var pack = buildPack(contentInput);
+          pack.llmError = err.message;
+          finish(pack, 'AI 生成失败，已回退模板：' + err.message, 'warn');
+        });
+      }
+      var pack = buildPack(contentInput);
+      finish(pack, info ? '模型未配置，已用模板生成' : '本机服务未连接，已用模板生成', 'warn');
+    }).catch(function (err) {
+      var pack = buildPack(contentInput);
+      pack.llmError = err.message;
+      finish(pack, '本机服务连接失败，已回退模板：' + err.message, 'warn');
+    });
   }
 
   CD.actions['generate-content'] = function () {
@@ -708,12 +991,21 @@
       points: ($('#cPoints') || {}).value || '',
       tone: ($('#cTone') || {}).value || '实战复盘'
     };
-    contentPack = buildPack(contentInput);
-    Store.state.content.drafts.unshift(contentPack);
-    if (Store.state.content.drafts.length > 8) Store.state.content.drafts.length = 8;
-    Store.save();
+    generatePack('');
+  };
+
+  CD.actions['plan-generate'] = function (el) {
+    var row = Store.planRow(el.getAttribute('data-plan'));
+    if (!row) return;
+    syncPlanToForm(row);
+    generatePack(row.id);
+  };
+
+  CD.actions['plan-shuffle'] = function (el) {
+    var row = Store.shufflePlanTopic(el.getAttribute('data-plan'));
+    if (!row) return;
     refresh();
-    toast('四平台内容已生成，标题与正文均按平台上限改写');
+    toast('已换成：' + row.topic);
   };
 
   CD.actions['copy-content'] = function (el) {
@@ -724,21 +1016,133 @@
     H.copyText(packText(v));
   };
 
+  function loadLoginShot(platform) {
+    var box = document.getElementById('loginBox');
+    if (!box) return;
+    box.innerHTML = '<div class="content-empty">' + icon('refresh') + '<div>正在打开 ' + esc((Seed.platforms[platform] || {}).name) + ' 登录页，截取二维码…</div></div>';
+    CD.bridge.call('/login', { method: 'POST', timeout: 90000, body: { platform: platform } })
+      .then(function (res) {
+        var p = Seed.platforms[platform] || { name: platform };
+        box.innerHTML = '<img class="login-shot" src="' + res.image + '" alt="' + esc(p.name) + ' 登录二维码">' +
+          '<p class="help" style="margin-top:8px">用手机扫码登录 <b>' + esc(p.name) + '</b>。登录完成后点「我已登录」。登录态保存在服务端 Chrome（~/.clouddesk/chrome-profile），不会返回给页面。</p>';
+      })
+      .catch(function (err) {
+        box.innerHTML = '<div class="risk-box risk-danger">' + icon('alert') + '<div>登录页打开失败：' + esc(err.message) + '</div></div>';
+      });
+  }
+
+  function showLoginModal(platform) {
+    var p = Seed.platforms[platform];
+    if (!p) return;
+    if (!CD.bridge.online()) { toast('本机/线上服务未连接', 'err'); return; }
+    if (!CD.bridge.canPublish()) { toast('当前服务没有 Chrome，无法登录平台；请在本机启动 bridge', 'err'); return; }
+    openModal({
+      title: '登录 ' + p.name + ' · 服务端 Chrome',
+      sub: '扫码一次，登录态保存在服务器；后续点「真实发布」可一键填入/发送',
+      size: 'wide',
+      body: '<div id="loginBox" class="login-box"><div class="content-empty">' + icon('refresh') + '<div>正在准备登录页…</div></div></div><p class="help mt-2">二维码有效期很短，过期就点「刷新二维码」。不要把二维码截图发给别人。</p>',
+      footer: '<button class="btn btn-ghost" type="button" data-action="close-modal">关闭</button>' +
+        '<button class="btn btn-outline" type="button" data-action="platform-login" data-platform="' + platform + '">' + icon('refresh') + '刷新二维码</button>' +
+        '<button class="btn btn-primary" type="button" data-action="login-done" data-platform="' + platform + '">' + icon('check') + '我已登录</button>'
+    });
+    setTimeout(function () { loadLoginShot(platform); }, 80);
+  }
+
+  CD.actions['platform-login'] = function (el) { showLoginModal(el.getAttribute('data-platform')); };
+  CD.actions['login-done'] = function (el) {
+    closeModal();
+    toast('登录态已保存在服务端；去内容页点「真实发布」即可');
+  };
+
+  function showPublishResult(res, entry, v) {
+    var ok = !!res.ok;
+    var verified = res.verified || {};
+    var titleFilled = verified.okT ? '已填入' : '未确认';
+    var bodyFilled = verified.okB ? '已填入' : '未确认';
+    var body = '<div class="risk-box ' + (ok ? 'risk-ok' : 'risk-danger') + '" style="margin-bottom:12px">' + icon(ok ? 'check' : 'alert') + '<div><b>' + (ok ? '已打开发布页' : '发布未完成') + '。</b>' + esc(res.message || '') + '</div></div>' +
+      '<div class="kv-list">' +
+        '<div><span>平台</span><strong>' + esc(res.platformName || (Seed.platforms[res.platform] || {}).name || res.platform || '') + '</strong></div>' +
+        '<div><span>标题 / 正文</span><strong>' + esc(titleFilled) + ' / ' + esc(bodyFilled) + '</strong></div>' +
+        '<div><span>剪贴板</span><strong>' + (res.copied ? '已复制完整文案' : '未复制') + '</strong></div>' +
+        '<div><span>发件箱</span><strong class="mono" style="font-size:12px">' + esc(res.outbox || '—') + '</strong></div>' +
+      '</div>' +
+      (res.needsMedia ? '<p class="help mt-2">这个平台需要视频：先在打开的上传页选择视频，再粘贴标题和正文。</p>' : res.autoPublish ? '<p class="help mt-2">已尝试自动点击发布；请回到浏览器确认平台是否接受，没反应就手动点。确认后回来点「标记已发布」。</p>' : '<p class="help mt-2">浏览器已经打开平台发布页；确认内容后点平台的「发布」按钮。发布完成后回来点「标记已发布」。</p>') +
+      (res.url ? '<p class="help">发布页：<a href="' + esc(res.url) + '" target="_blank" rel="noopener">' + esc(res.url) + '</a></p>' : '');
+    var footer = '<button class="btn btn-ghost" type="button" data-action="close-modal">关闭</button>' +
+      '<button class="btn btn-outline" type="button" data-action="copy-content" data-platform="' + v.key + '">' + icon('copy') + '复制文案</button>';
+    if (entry && entry.status === 'assisted') footer += '<button class="btn btn-primary" type="button" data-action="mark-content" data-id="' + entry.id + '">' + icon('check') + '标记已发布</button>';
+    if (!res.filled || /login|passport|signin/i.test((res.verified && res.verified.url) || '')) footer += '<button class="btn btn-outline" type="button" data-action="platform-login" data-platform="' + v.key + '">' + icon('lock') + '先登录平台</button>';
+    openModal({ title: '真实发布 · ' + (Seed.platforms[v.key] || {}).name, sub: esc(v.title), body: body, footer: footer });
+  }
+
+  function publishViaBridge(key, v, el) {
+    el.disabled = true;
+    el.innerHTML = icon('refresh') + '打开发布页…';
+    CD.bridge.call('/publish', {
+      method: 'POST', timeout: 90000,
+      body: { platform: key, title: v.title, body: v.body, tags: v.tags, topic: contentPack.topic, autoPublish: CD.bridge.config().auto }
+    }).then(function (res) {
+      var needsLogin = /login|passport|signin/i.test((res.verified && res.verified.url) || '');
+      var saved = Store.publishContent({
+        platform: key, topic: contentPack.topic, title: v.title, dedupeKey: v.dedupeKey,
+        status: res.ok && res.filled && !needsLogin ? 'assisted' : 'failed', mode: 'bridge',
+        note: needsLogin ? '需要先登录平台，登录后再点真实发布' : (res.message || ''),
+        url: res.url || '', body: v.body, tags: v.tags
+      });
+      refresh();
+      if (saved.ok) showPublishResult(res, saved.entry, v);
+      else toast(saved.reason, 'err');
+    }).catch(function (err) {
+      var res = err.data || { ok: false, message: err.message, platform: key, platformName: (Seed.platforms[key] || {}).name };
+      var saved = Store.publishContent({
+        platform: key, topic: contentPack.topic, title: v.title, dedupeKey: v.dedupeKey,
+        status: 'failed', mode: 'bridge', note: res.message || err.message,
+        url: res.url || '', body: v.body, tags: v.tags
+      });
+      refresh();
+      if (saved.ok) showPublishResult(res, saved.entry, v);
+      else toast(saved.reason || err.message, 'err');
+    });
+  }
+
   CD.actions['publish-content'] = function (el) {
     if (!contentPack) return;
     var key = el.getAttribute('data-platform');
     var v = contentPack.variants.find(function (x) { return x.key === key; });
     if (!v) return;
-    if (Store.publishedContent(v.dedupeKey)) { toast('该选题今天已在这个平台发过，台账已去重', 'err'); return; }
+    var existing = Store.contentByKey(v.dedupeKey);
+    if (existing) { toast('这个选题今天已经有发布记录，台账已去重', 'err'); return; }
     var p = Seed.platforms[key];
-    el.disabled = true;
-    el.innerHTML = '发布中…';
-    setTimeout(function () {
-      var res = Store.publishContent({ platform: key, topic: contentPack.topic, title: v.title, dedupeKey: v.dedupeKey });
-      if (!res.ok) { toast(res.reason, 'err'); refresh(); return; }
+    if (CD.bridge.online() && !CD.bridge.canPublish()) {
+      toast('当前连接的服务没有 Chrome，真实发布请在本机启动 bridge；线上仍可抓取和生成', 'err');
+      return;
+    }
+    if (!CD.bridge.online()) {
+      var res = Store.publishContent({
+        platform: key, topic: contentPack.topic, title: v.title, dedupeKey: v.dedupeKey,
+        status: 'published', mode: 'simulated', note: '本机服务未连接，模拟记账，未真正发布'
+      });
       refresh();
-      toast('已发布到 ' + p.name + '，台账已记录');
-    }, 520);
+      if (res.ok) toast('本机服务未连接，已记模拟发布（不会真正上线）· ' + p.name, 'warn');
+      return;
+    }
+    publishViaBridge(key, v, el);
+  };
+
+  CD.actions['mark-content'] = function (el) {
+    var x = Store.markContentPublished(el.getAttribute('data-id'));
+    if (!x) return;
+    closeModal(); refresh(); toast('已标记发布并留痕');
+  };
+
+  CD.actions['delete-content'] = function (el) {
+    if (Store.removeContent(el.getAttribute('data-id'))) { refresh(); toast('已删除这条模拟台账'); }
+  };
+
+  CD.actions['copy-ledger'] = function (el) {
+    var x = Store.state.content.ledger.find(function (y) { return y.id === el.getAttribute('data-id'); });
+    if (!x) return;
+    H.copyText(x.title + '\n\n' + (x.body || '') + '\n\n' + (x.tags || []).map(function (t) { return '#' + t; }).join(' '));
   };
 
   CD.actions['retry-content'] = function (el) {
@@ -933,6 +1337,35 @@
   /* ============================================================
    * 规则与设置
    * ============================================================ */
+  function bridgeStatusPill() {
+    var b = CD.bridge;
+    if (b.status === 'online') return statusPill(b.ai() ? '在线 · AI 已配置' : '在线 · 未配置模型', b.ai() ? 'st-ok' : 'st-warn');
+    if (b.status === 'checking') return statusPill('检测中', 'st-neutral');
+    return statusPill('未连接', 'st-neutral');
+  }
+
+  function bridgeDetailHTML() {
+    var b = CD.bridge;
+    if (!b.online()) {
+      return '<div class="callout">' + icon('alert') + '<div><b>本机服务未连接。</b>报价、续费、台账不受影响；选题抓取、大模型生成、真实发布需要先运行 <code>node bridge/server.mjs</code>。' +
+        (b.error ? '<br><span class="tiny muted">最近一次错误：' + esc(b.error) + '</span>' : '') + '</div></div>';
+    }
+    var info = b.info || {};
+    var llm = info.llm || {};
+    var pub = info.publish || {};
+    return '<div class="kv-list">' +
+      '<div><span>大模型</span><strong>' + (llm.configured ? esc(llm.model) + ' @ ' + esc(llm.baseHost) : '未配置（生成走模板）') + '</strong></div>' +
+      '<div><span>Chrome</span><strong>' + (pub.chrome ? '已找到，可打开发布页' : '未找到，设置 CHROME_PATH') + '</strong></div>' +
+      '<div><span>发布模式</span><strong>' + ((CD.bridge.config().auto || pub.auto) ? '自动点击发布（有风险）' : '浏览器辅助（最后一步人工确认）') + '</strong></div>' +
+      '<div><span>选题源</span><strong>' + esc((info.topics && info.topics.sources || []).join(' / ')) + '</strong></div>' +
+      '</div>' +
+      '<p class="help mt-2">真实发布会打开一个独立的 Chrome 配置目录（~/.clouddesk/chrome-profile），第一次需要登录平台账号；抖音、视频号要先选视频。每次发布都会在 ~/.clouddesk/outbox 留一份文案。</p>' +
+      '<div class="row wrap mt-2"><span class="small" style="color:var(--muted)">登录平台：</span>' +
+        [['xhs', '小红书'], ['bilibili', 'B站'], ['douyin', '抖音'], ['channels', '视频号']].map(function (p) {
+          return '<button class="btn btn-outline btn-sm" type="button" data-action="platform-login" data-platform="' + p[0] + '">' + p[1] + '</button>';
+        }).join('') + '</div>';
+  }
+
   function renderSettings() {
     var s = Store.state.settings;
     var pct = function (v) { return Math.round(v * 1000) / 10; };
@@ -977,11 +1410,30 @@
           '<p class="help mt-2">想看主流程通不通？<a href="selftest.html" target="_blank" rel="noopener">打开端到端自测（21 个检查点）→</a></p>' +
         '</div></div>' +
       '</div>' +
+      '<div class="card mt-4"><div class="card-head"><div><h3>本机能力服务</h3><div class="sub">选题抓取、大模型生成、真实平台发布都由本机服务执行；密钥不进网页</div></div>' + bridgeStatusPill() + '</div>' +
+        '<div class="card-body">' +
+          '<div class="grid-2-even" style="margin-bottom:14px">' +
+            '<div>' +
+              '<div class="form-grid">' +
+                '<div class="field span-2"><label for="bridgeUrl">服务地址</label><input class="input" id="bridgeUrl" value="' + esc(CD.bridge.config().url) + '" placeholder="http://127.0.0.1:4318"></div>' +
+                '<div class="field span-2"><label for="bridgeToken">访问令牌（可选）</label><input class="input" id="bridgeToken" value="' + esc(CD.bridge.config().token) + '" placeholder="设置了 BRIDGE_TOKEN 时填写"><span class="help">服务默认只监听本机 127.0.0.1，不对外网开放。</span></div>' +
+                '<label class="check span-2"><input type="checkbox" id="bridgeAuto"' + (CD.bridge.config().auto ? ' checked' : '') + '><span>自动点击平台发布按钮（有风险，默认关闭；失败时仍会打开发布页并复制文案）</span></label>' +
+              '</div>' +
+              '<div class="row wrap mt-3"><button class="btn btn-primary" type="button" data-action="save-bridge">' + icon('check') + '保存并检测</button>' +
+              '<button class="btn btn-outline" type="button" data-action="test-bridge">' + icon('refresh') + '测试连接</button>' +
+              '<a class="btn btn-ghost" href="bridge/README.md" target="_blank" rel="noopener">启动说明</a></div>' +
+            '</div>' +
+            '<div class="callout" style="align-items:flex-start">' + icon('terminal') + '<div><b>启动本机服务</b><pre class="cmd">node bridge/server.mjs</pre>' +
+              '<p class="help" style="margin-top:6px">要接大模型，启动前设置环境变量：</p><pre class="cmd">LLM_BASE_URL=https://api.deepseek.com/v1<br>LLM_API_KEY=sk-你的密钥<br>LLM_MODEL=deepseek-chat<br>node bridge/server.mjs</pre>' +
+              '<p class="help" style="margin-top:6px">真实发布会启动本机 Chrome，第一次需要登录平台账号；抖音、视频号要先选视频。</p></div></div>' +
+          '</div>' +
+          bridgeDetailHTML() +
+        '</div></div>' +
       '<div class="card mt-4"><div class="card-head"><div><h3>报价算法口径</h3><div class="sub">这套中台和 Excel 的区别就在这里</div></div></div><div class="card-body">' +
         '<div class="grid-2-even"><div><p class="small" style="font-weight:600;margin-bottom:6px">净收入</p><p class="help">净收入 = 不含税收入 − 不含税成本 + 厂商返佣 − 资金占用 − 交付成本。返佣按成本含税计，资金占用 = 合同额 ×（1 − 预付比例）× 年化资金成本 × 账期 ÷ 365。</p>' +
           '<p class="small" style="font-weight:600;margin:12px 0 6px">最低成交价</p><p class="help">按目标净利率反推：成交价 × [（1 − 目标净利率）÷（1 + 税率）−（1 − 预付比例）× 资金成本 × 账期 ÷ 365] = 成本 ÷（1 + 税率）− 返佣 + 交付成本。目标净利率过高时会返回「无解」，不会给出一个假底价。</p></div>' +
           '<div><p class="small" style="font-weight:600;margin-bottom:6px">G1 审批规则</p><ul class="help" style="padding-left:18px;line-height:1.9"><li>成交价低于最低成交价 → 必须 G1 审批，审批前不能对客。</li><li>净利率低于公司红线 → 必须 G1 审批。</li><li>通过后锁单，冻结价格快照；客户版报价单不含成本与净收入。</li><li>报价有效期到期后自动标记为已过期，需重新核价。</li></ul>' +
-          '<p class="small" style="font-weight:600;margin:12px 0 6px">版本</p><p class="help">CloudDesk v1.0 · 静态工作台 · 数据存本机 localStorage。接入腾讯云 Billing API 后可自动拉子客账单与用量，本版为手工台账口径。</p></div>' +
+          '<p class="small" style="font-weight:600;margin:12px 0 6px">版本</p><p class="help">CloudDesk v1.1 · 静态工作台 + 本机能力服务 · 数据存本机 localStorage。接入腾讯云 Billing API 后可自动拉子客账单与用量，本版为手工台账口径。</p></div>' +
         '</div>' +
       '</div></div>';
   }
@@ -1011,6 +1463,22 @@
     if (CD.resetDraft) CD.resetDraft();
     refresh(); toast('报价口径已保存，新报价立即生效');
   };
+
+  function saveBridgeAndCheck() {
+    var url = (($('#bridgeUrl') || {}).value || '').trim();
+    var token = (($('#bridgeToken') || {}).value || '').trim();
+    if (!/^https?:\/\//.test(url)) { toast('服务地址要以 http:// 或 https:// 开头', 'err'); return; }
+    var auto = !!($('#bridgeAuto') || {}).checked;
+    CD.bridge.save(url, token, auto);
+    toast('正在连接本机服务…');
+    CD.bridge.check(true).then(function (info) {
+      refresh();
+      if (info) toast(info.llm && info.llm.configured ? '本机服务在线，AI 已配置' : '本机服务在线，模型未配置，将使用模板生成');
+      else toast('连接失败：' + CD.bridge.error, 'err');
+    });
+  }
+  CD.actions['save-bridge'] = saveBridgeAndCheck;
+  CD.actions['test-bridge'] = saveBridgeAndCheck;
 
   CD.actions['export-data'] = function () {
     try {

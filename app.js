@@ -217,6 +217,121 @@
     if (ws && st.settings) ws.textContent = (st.settings.shortName || '云启渠道') + ' · 杭州';
   }
 
+  /* ---------------- 本机能力服务（抓取 / 大模型 / 真实发布） ---------------- */
+  var BRIDGE_URL_KEY = 'clouddesk.bridge.url';
+  var BRIDGE_TOKEN_KEY = 'clouddesk.bridge.token';
+  var BRIDGE_AUTO_KEY = 'clouddesk.bridge.auto';
+  CD.bridge = {
+    status: 'idle', info: null, error: '', lastCheck: 0, _p: null,
+    config: function () {
+      var url = this.defaultUrl(), token = '', auto = false, savedAuto = null;
+      try {
+        url = localStorage.getItem(BRIDGE_URL_KEY) || url;
+        token = localStorage.getItem(BRIDGE_TOKEN_KEY) || '';
+        savedAuto = localStorage.getItem(BRIDGE_AUTO_KEY);
+      } catch (e) {}
+      if (savedAuto === '0' || savedAuto === '1') auto = savedAuto === '1';
+      else auto = !!(this.info && this.info.publish && this.info.publish.auto);
+      return { url: url.replace(/\/+$/, ''), token: token, auto: auto };
+    },
+    defaultUrl: function () {
+      if (typeof window !== 'undefined' && window.CLOUDDESK_BRIDGE_URL) return String(window.CLOUDDESK_BRIDGE_URL).replace(/\/+$/, '');
+      try {
+        if (location.protocol === 'file:') return 'http://127.0.0.1:4318';
+        var host = location.hostname;
+        if (host === '127.0.0.1' || host === 'localhost') return 'http://127.0.0.1:4318';
+        if (/\.github\.io$/.test(host)) return 'http://101.200.189.184/clouddesk-api';
+        return location.origin + '/clouddesk-api';
+      } catch (e) { return 'http://127.0.0.1:4318'; }
+    },
+    save: function (url, token, auto) {
+      try {
+        localStorage.setItem(BRIDGE_URL_KEY, String(url || '').trim().replace(/\/+$/, ''));
+        localStorage.setItem(BRIDGE_TOKEN_KEY, String(token || '').trim());
+        localStorage.setItem(BRIDGE_AUTO_KEY, auto ? '1' : '0');
+      } catch (e) {}
+      this.status = 'idle'; this.info = null; this.error = ''; this.lastCheck = 0;
+      updateBridgeChip();
+    },
+    online: function () { return this.status === 'online' && !!this.info; },
+    ai: function () { return this.online() && this.info.llm && this.info.llm.configured; },
+    canPublish: function () { return this.online() && this.info.publish && this.info.publish.chrome; },
+    check: function (force) {
+      var self = this;
+      if (self._p && !force) return self._p;
+      self.status = 'checking'; updateBridgeChip();
+      var cfg = self.config();
+      var ctrl = new AbortController();
+      var timer = setTimeout(function () { ctrl.abort(); }, 2500);
+      self._p = fetch(cfg.url + '/health', { signal: ctrl.signal })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (data) {
+          clearTimeout(timer);
+          if (!data || !data.ok) throw new Error('服务返回异常');
+          self.info = data; self.status = 'online'; self.error = ''; self.lastCheck = Date.now();
+          updateBridgeChip();
+          if (typeof CD.refresh === 'function' && /(content|settings)/.test(location.hash)) CD.refresh();
+          return data;
+        })
+        .catch(function (err) {
+          clearTimeout(timer);
+          self.status = 'offline'; self.info = null; self.error = (err && err.message) || '连接失败'; self.lastCheck = Date.now();
+          updateBridgeChip();
+          if (typeof CD.refresh === 'function' && /(content|settings)/.test(location.hash)) CD.refresh();
+          return null;
+        })
+        .then(function (x) { self._p = null; return x; });
+      return self._p;
+    },
+    call: function (path, opts) {
+      opts = opts || {};
+      var cfg = this.config();
+      var ctrl = new AbortController();
+      var timeout = opts.timeout || 65000;
+      var timer = setTimeout(function () { ctrl.abort(); }, timeout);
+      var headers = { 'Content-Type': 'application/json' };
+      if (cfg.token) headers['x-clouddesk-token'] = cfg.token;
+      return fetch(cfg.url + path, {
+        method: opts.method || 'GET',
+        headers: headers,
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+        signal: ctrl.signal
+      }).then(function (r) {
+        clearTimeout(timer);
+        return r.text().then(function (t) {
+          var data = null;
+          try { data = t ? JSON.parse(t) : null; } catch (e) { data = { message: t }; }
+          if (!r.ok) {
+            var err = new Error((data && (data.message || data.code)) || ('HTTP ' + r.status));
+            err.data = data; err.status = r.status;
+            throw err;
+          }
+          return data;
+        });
+      }).catch(function (err) {
+        clearTimeout(timer);
+        if (err && err.name === 'AbortError') throw new Error('本机服务响应超时');
+        throw err;
+      });
+    }
+  };
+
+  function updateBridgeChip() {
+    var chip = $('#bridgeChip');
+    if (!chip) return;
+    var b = CD.bridge;
+    var text = '本机服务检测中';
+    var state = 'checking';
+    if (b.status === 'online' && b.info) {
+      if (b.info.llm && b.info.llm.configured) { text = '本机服务在线 · AI 已配置'; state = 'ai'; }
+      else { text = '本机服务在线 · 模型未配置'; state = 'online'; }
+    } else if (b.status === 'offline') { text = '本机服务未连接'; state = 'offline'; }
+    chip.setAttribute('data-status', state);
+    var label = $('#bridgeText');
+    if (label) label.textContent = text;
+  }
+  CD.updateBridgeChip = updateBridgeChip;
+
   CD.helpers = {
     $: $, $$: $$, esc: esc, fmtMoney: fmtMoney, fmtNum: fmtNum, fmtPct: fmtPct, fmtDate: fmtDate,
     icon: icon, statusPill: statusPill, quoteMeta: quoteMeta, customerMeta: customerMeta, leadMeta: leadMeta,
@@ -903,6 +1018,7 @@
     });
 
     refresh();
+    setTimeout(function () { CD.bridge.check(); }, 120);
   };
 
   document.addEventListener('DOMContentLoaded', function () {

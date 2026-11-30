@@ -45,6 +45,7 @@
       s.content = s.content || {};
       s.content.drafts = arr(s.content.drafts);
       s.content.ledger = arr(s.content.ledger);
+      s.content.plan = arr(s.content.plan);
       s.settings = s.settings || root.CloudDeskSeed.build().settings;
       s.seq = s.seq || { quote: 1030, customer: s.customers.length, lead: s.leads.length };
       return s;
@@ -381,6 +382,103 @@
       return l;
     },
 
+    contentByKey: function (dedupeKey) {
+      return this.state.content.ledger.find(function (x) {
+        return x.dedupeKey === dedupeKey && (x.status === 'published' || x.status === 'assisted');
+      }) || null;
+    },
+
+    /* ---------- 每日发布计划（每天发什么主题、发到哪个平台） ---------- */
+    ensureContentPlan: function (days) {
+      days = Math.max(1, Math.min(14, Number(days) || 7));
+      var st = this.state;
+      var today = E.todayISO();
+      var before = JSON.stringify(st.content.plan || []);
+      var kept = arr(st.content.plan).filter(function (r) { return r && r.date && r.date >= today; });
+      var have = {};
+      kept.forEach(function (r) { have[r.date] = true; });
+      for (var i = 0; i < days; i++) {
+        var date = E.addDays(today, i);
+        if (!have[date]) kept.push(this.buildPlanRow(date));
+      }
+      kept.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+      st.content.plan = kept;
+      if (JSON.stringify(kept) !== before) this.save();
+      return kept;
+    },
+
+    planSeed: function (date) {
+      var t = Date.parse(String(date) + 'T00:00:00Z');
+      return isNaN(t) ? 0 : Math.floor(t / 86400000);
+    },
+
+    planTopicAt: function (date, offset) {
+      var topics = root.CloudDeskSeed.contentTopics || [];
+      if (!topics.length) return { topic: '云渠道续费与报价', points: ['先算底价', '再谈折扣', '留痕审批'], tone: '实战复盘' };
+      return topics[((this.planSeed(date) + (offset || 0)) % topics.length + topics.length) % topics.length];
+    },
+
+    buildPlanRow: function (date) {
+      var t = this.planTopicAt(date, 0);
+      var n = this.planSeed(date);
+      var platforms = ['bilibili', 'douyin', 'xhs', 'channels'];
+      var week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+      var d = new Date(String(date) + 'T00:00:00');
+      return {
+        id: 'pl_' + date,
+        date: date,
+        weekday: week[isNaN(d.getTime()) ? 0 : d.getDay()],
+        platform: platforms[n % platforms.length],
+        topic: t.topic,
+        points: (t.points || []).slice(0, 3),
+        tone: t.tone || '实战复盘',
+        product: 'WorkBuddy 企业版',
+        audience: '10–50 人的云代理商',
+        offset: 0,
+        packId: '',
+        generatedAt: ''
+      };
+    },
+
+    planRow: function (id) {
+      return arr(this.state.content.plan).find(function (r) { return r.id === id; }) || null;
+    },
+
+    shufflePlanTopic: function (id) {
+      var r = this.planRow(id);
+      if (!r) return null;
+      var topics = root.CloudDeskSeed.contentTopics || [];
+      r.offset = ((r.offset || 0) + 1) % Math.max(1, topics.length);
+      var t = this.planTopicAt(r.date, r.offset);
+      r.topic = t.topic;
+      r.points = (t.points || []).slice(0, 3);
+      r.tone = t.tone || r.tone || '实战复盘';
+      r.packId = '';
+      r.generatedAt = '';
+      this.save();
+      return r;
+    },
+
+    markPlanGenerated: function (id, pack) {
+      var r = this.planRow(id);
+      if (!r) return null;
+      r.packId = pack && pack.id ? pack.id : '';
+      r.generatedAt = nowStamp();
+      this.save();
+      return r;
+    },
+
+    planStatus: function (r) {
+      if (!r) return 'planned';
+      var topic = String(r.topic || '').toLowerCase();
+      var hit = arr(this.state.content.ledger).filter(function (x) {
+        return x.date === r.date && x.platform === r.platform && String(x.topic || '').toLowerCase() === topic;
+      });
+      if (hit.some(function (x) { return x.status === 'published'; })) return 'published';
+      if (hit.some(function (x) { return x.status === 'assisted'; })) return 'assisted';
+      return r.generatedAt ? 'generated' : 'planned';
+    },
+
     publishedContent: function (dedupeKey) {
       return this.state.content.ledger.find(function (x) {
         return x.dedupeKey === dedupeKey && x.status === 'published';
@@ -388,22 +486,53 @@
     },
 
     publishContent: function (o) {
-      var existing = this.publishedContent(o.dedupeKey);
-      if (existing) return { ok: false, reason: '该选题今天已在「' + (root.CloudDeskSeed.platforms[existing.platform] || {}).name + '」发布过，台账已去重' };
+      var existing = this.contentByKey(o.dedupeKey);
+      if (existing) {
+        var pname = (root.CloudDeskSeed.platforms[existing.platform] || {}).name;
+        return { ok: false, reason: existing.status === 'assisted' ? '该选题今天已打开过「' + pname + '」发布页，还没确认发布；先到台账标记已发布' : '该选题今天已在「' + pname + '」发布过，台账已去重' };
+      }
+      var status = o.status === 'assisted' ? 'assisted' : o.status === 'failed' ? 'failed' : 'published';
+      var mode = o.mode === 'bridge' ? 'bridge' : 'simulated';
       var entry = {
         id: uid('ct'),
         date: E.todayISO(),
         platform: o.platform,
         topic: o.topic,
         title: o.title,
-        status: 'published',
+        status: status,
+        mode: mode,
+        note: o.note || '',
+        url: o.url || '',
+        body: o.body || '',
+        tags: Array.isArray(o.tags) ? o.tags.slice(0, 20) : [],
         dedupeKey: o.dedupeKey,
-        publishedAt: nowStamp()
+        publishedAt: status === 'published' ? nowStamp() : ''
       };
       this.state.content.ledger.unshift(entry);
-      this.log('内容发布成功', (root.CloudDeskSeed.platforms[o.platform] || {}).name + '《' + o.title + '》', { tag: 'content', ref: entry.id, actor: '系统' });
+      var pn = (root.CloudDeskSeed.platforms[o.platform] || {}).name;
+      this.log(status === 'assisted' ? '已打开发布页（待确认）' : status === 'failed' ? '发布失败' : (mode === 'bridge' ? '真实发布完成' : '模拟发布记账'),
+        pn + '《' + o.title + '》' + (o.note ? ' · ' + o.note : ''), { tag: 'content', ref: entry.id, actor: '系统' });
       this.save();
       return { ok: true, entry: entry };
+    },
+
+    removeContent: function (id) {
+      var before = this.state.content.ledger.length;
+      this.state.content.ledger = this.state.content.ledger.filter(function (x) { return x.id !== id; });
+      if (this.state.content.ledger.length === before) return false;
+      this.log('删除内容台账', id, { tag: 'content', ref: id });
+      this.save();
+      return true;
+    },
+
+    markContentPublished: function (id) {
+      var entry = this.state.content.ledger.find(function (x) { return x.id === id; });
+      if (!entry) return null;
+      entry.status = 'published';
+      entry.publishedAt = nowStamp();
+      this.log('确认内容已发布', (root.CloudDeskSeed.platforms[entry.platform] || {}).name + '《' + entry.title + '》', { tag: 'content', ref: entry.id });
+      this.save();
+      return entry;
     },
 
     publishFailed: function (o, error) {
