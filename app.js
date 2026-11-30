@@ -896,7 +896,7 @@
       size: 'wide',
       body: '<div class="field"><label for="reqText">客户诉求原文</label><textarea class="textarea" id="reqText" rows="10" placeholder="例：杭州某某科技有限公司续费腾讯云 CVM，SA9 4核8GB 共 40 台，包年，预算 8 万元，需要迁移实施。">' + esc(text || '') + '</textarea></div>' +
         '<div class="row wrap mt-3"><input class="input" type="file" id="reqFile" accept=".txt,.md,.csv,.docx" style="max-width:380px"><span class="help">docx 在浏览器本地解析，不上传；PDF 请复制文字</span></div>' +
-        '<div class="callout mt-3">' + icon('spark') + '<div>识别后自动填入客户、产品、数量、标价、渠道成本和建议折扣；你再调整成交折扣，就能生成报价单。<br><span class="tiny muted">' + (CD.bridge && CD.bridge.ai() ? '大模型已连接：优先用 AI 抽取字段，价格仍按官方价目表计算。' : '大模型未连接：先用本地规则抽取；在设置里连上能力服务后会自动改用大模型。') + '</span></div></div>' +
+        '<div class="callout mt-3">' + icon('spark') + '<div>识别后自动填入客户、产品、数量、标价、渠道成本和建议折扣；你再调整成交折扣，就能生成报价单。<br><span class="tiny muted">' + (CD.bridge && CD.bridge.ai() ? '大模型已连接：优先用 AI 抽取字段，价格仍按官方价目表计算。' : (/^https:$/.test(location.protocol) ? '当前是 https 页面，浏览器会拦截 http 能力服务，先用本地规则；要用大模型请打开 <a href="http://101.200.189.184/clouddesk/" target="_blank" rel="noopener">服务器版</a>。' : '大模型未连接：先用本地规则抽取；在设置里连上能力服务后会自动改用大模型。')) + '</span></div></div>' +
         '<div id="reqHint"></div>',
       footer: '<button class="btn btn-ghost" type="button" data-action="close-modal">取消</button>' +
         '<button class="btn btn-primary" type="button" data-action="req-parse">' + icon('spark') + '识别并生成参数</button>'
