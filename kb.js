@@ -8,15 +8,28 @@
   var H = CD.helpers;
   var esc = H.esc;
   var icon = H.icon;
+  var toast = H.toast;
 
   var SNAPSHOT_DATE = '2026-11-30';
-  var CVM = root.CloudDeskKbCvm || { families: [], rows: [], capturedAt: SNAPSHOT_DATE, sourceUrl: 'https://buy.cloud.tencent.com/price/cvm/overview' };
+  function normalizeCvm(raw) {
+    raw = raw || {};
+    if (Array.isArray(raw.regions)) return raw;
+    var name = raw.region || '广州';
+    return {
+      capturedAt: raw.capturedAt || SNAPSHOT_DATE,
+      sourceUrl: raw.sourceUrl || 'https://buy.cloud.tencent.com/price/cvm/overview',
+      priceMode: raw.priceMode || '官网优惠价',
+      system: raw.system || 'Linux',
+      regions: [{ name: name, zone: raw.zone || '', zones: raw.zone ? [raw.zone] : [], rows: raw.rows || [] }]
+    };
+  }
+  var CVM = normalizeCvm(root.CloudDeskKbCvm);
 
   var SOURCES = {
     cvmPrice: { name: '云服务器 · 价格总览', url: 'https://cloud.tencent.com/document/product/213/2176', updated: '2026-05-06' },
     cvmBuy: { name: '云服务器 · 官方定价页', url: 'https://buy.cloud.tencent.com/price/cvm/overview', updated: '实时' },
     cvmCalc: { name: 'CVM 价格计算器', url: 'https://buy.cloud.tencent.com/price/cvm/calculator', updated: '实时' },
-    cvmGz: { name: '云服务器定价 · 广州六区（惠）', url: CVM.sourceUrl, updated: CVM.capturedAt },
+    cvmGz: { name: '云服务器定价页（可选地域 / 可用区）', url: CVM.sourceUrl, updated: CVM.capturedAt },
     wbVersion: { name: 'WorkBuddy Enterprise · 版本说明', url: 'https://cloud.tencent.com/document/product/1831/134332', updated: '2026-11-29' },
     wbBilling: { name: 'WorkBuddy Enterprise · 计费概述', url: 'https://cloud.tencent.com/document/product/1831/134333', updated: '2026-09-29' },
     wbRules: { name: 'WorkBuddy Enterprise · 计费说明', url: 'https://cloud.tencent.com/document/product/1831/134334', updated: '2026-10-27' },
@@ -26,9 +39,9 @@
   var GROUPS = [
     {
       id: 'cvm-instances', product: '腾讯云 CVM', title: 'CVM 机型价目表（按核数）',
-      desc: '同一机型按核数与内存分档，每个配置的按量价、标准月价、包月、包年、3 年、5 年价都在这里。默认展示最新的标准型 SA9，可切换系列或直接搜索「4核8G」。',
+      desc: '先选地域，再按机型系列或核数查价；每个配置含按量 T1/T2/T3、标准月价、包月、包年、3 年、5 年价。覆盖全部地域与可用区，每个地域采样一个有货的可用区。',
       kind: 'price', updated: CVM.capturedAt, sources: ['cvmGz', 'cvmBuy'],
-      note: '抓取条件：地域 广州、可用区 广州六区（惠）、系统 Linux、价格类型 官网优惠价，摘录于 ' + CVM.capturedAt + '，共 ' + CVM.rows.length + ' 个配置。价格随地域、可用区和活动变化；系统盘、数据盘、带宽另计。'
+      note: ''
     },
     {
       id: 'cvm-cn', product: '腾讯云 CVM', title: '包年包月时长折扣（中国内地）',
@@ -143,8 +156,10 @@
   function groupText(g) {
     var parts = [g.title, g.desc, g.product].concat(g.headers || [], g.columns || []);
     if (g.kind === 'price') {
-      parts = parts.concat(CVM.families);
-      CVM.rows.forEach(function (r) { parts = parts.concat(r); });
+      parts = parts.concat((CVM.regions || []).map(function (r) { return r.name; }));
+      var reg = currentRegion();
+      parts = parts.concat(regionFamilies(reg));
+      (reg.rows || []).forEach(function (r) { parts = parts.concat(r); });
     }
     (g.rows || []).forEach(function (r) {
       if (Array.isArray(r)) parts = parts.concat(r);
@@ -154,10 +169,33 @@
     return parts.join(' ').toLowerCase();
   }
 
+  function currentRegion() {
+    var list = CVM.regions || [];
+    for (var i = 0; i < list.length; i++) if (list[i].name === CD.ui.kbRegion) return list[i];
+    return list[0] || { name: '—', zones: [], rows: [] };
+  }
+
+  function regionFamilies(region) {
+    var seen = {}, out = [];
+    ((region && region.rows) || []).forEach(function (r) {
+      if (!seen[r[0]]) { seen[r[0]] = 1; out.push(r[0]); }
+    });
+    return out;
+  }
+
+  function totalRows() {
+    return (CVM.regions || []).reduce(function (a, r) { return a + ((r.rows || []).length); }, 0);
+  }
+
+  function priceNote() {
+    var r = currentRegion();
+    return '抓取条件：地域 ' + r.name + '（采样可用区 ' + (r.zone || '—') + '）、系统 Linux、价格类型 ' + (CVM.priceMode || '官网优惠价') + '，摘录于 ' + CVM.capturedAt + '。可用区：' + ((r.zones || []).join(' / ') || '—') + '。同地域不同可用区价格可能不同；系统盘、数据盘、带宽另计。';
+  }
+
   function priceRows(g) {
     var q = String(CD.ui.kbQuery || '').trim().toLowerCase();
     var fam = CD.ui.kbFamily || 'all';
-    return CVM.rows.filter(function (r) {
+    return (currentRegion().rows || []).filter(function (r) {
       if (!q && fam !== 'all' && r[0] !== fam) return false;
       return !q || r.join(' ').toLowerCase().indexOf(q) >= 0;
     });
@@ -223,20 +261,42 @@
     return '<td class="num kb-nowrap">' + esc(v === '0' ? '—' : '¥' + v) + '</td>';
   }
 
+  function regionCoverHTML() {
+    var regions = CVM.regions || [];
+    var zones = regions.reduce(function (a, r) { return a + ((r.zones || []).length); }, 0);
+    return '<details class="kb-region-cover">' +
+      '<summary>查看全部 ' + regions.length + ' 个地域 / ' + zones + ' 个可用区（每个地域采样一个有货的可用区）</summary>' +
+      '<div class="table-wrap"><table class="data-table kb-table"><thead><tr><th>地域</th><th>可用区</th><th>采样可用区</th><th class="num">配置数</th></tr></thead><tbody>' +
+        regions.map(function (r) {
+          return '<tr><td class="main-cell">' + esc(r.name) + '</td><td>' + ((r.zones || []).map(esc).join(' / ') || '—') + '</td><td>' + esc(r.zone || '—') + '</td><td class="num">' + ((r.rows || []).length) + '</td></tr>';
+        }).join('') +
+      '</tbody></table></div></details>';
+  }
+
   function priceTableHTML(g) {
+    var region = currentRegion();
     var rows = priceRows(g);
     var fam = CD.ui.kbFamily || 'all';
     var q = String(CD.ui.kbQuery || '').trim();
-    var opts = ['<option value="all"' + (fam === 'all' ? ' selected' : '') + '>全部系列（' + CVM.rows.length + '）</option>'].concat(
-      CVM.families.map(function (f) {
+    var fams = regionFamilies(region);
+    var famOpts = ['<option value="all"' + (fam === 'all' ? ' selected' : '') + '>全部系列（' + (region.rows || []).length + '）</option>'].concat(
+      fams.map(function (f) {
         return '<option value="' + esc(f) + '"' + (fam === f ? ' selected' : '') + '>' + esc(f) + '</option>';
       })
     ).join('');
+    var regionOpts = (CVM.regions || []).map(function (r) {
+      return '<option value="' + esc(r.name) + '"' + (region.name === r.name ? ' selected' : '') + '>' + esc(r.name) + '（' + (r.rows || []).length + '）</option>';
+    }).join('');
     return '<div class="kb-price-bar">' +
-        '<label class="kb-family"><span>机型系列</span><select class="select" id="kbFamily">' + opts + '</select></label>' +
-        '<span class="tag tag-strong">' + esc(CVM.zone) + ' · ' + esc(CVM.priceMode) + '</span>' +
-        '<span class="tiny muted">' + (q ? '搜索中：跨全部系列' : '显示 ' + rows.length + ' / ' + CVM.rows.length + ' 个配置') + '</span>' +
+        '<label class="kb-family"><span>地域</span><select class="select" id="kbRegion">' + regionOpts + '</select></label>' +
+        '<label class="kb-family"><span>机型系列</span><select class="select" id="kbFamily">' + famOpts + '</select></label>' +
+        '<button class="btn btn-outline btn-sm" type="button" data-action="kb-sync">' + icon('refresh') + '同步最新报价</button>' +
       '</div>' +
+      '<div class="kb-price-meta">' +
+        '<span class="tag tag-strong">' + esc(region.zone || '默认可用区') + ' · ' + esc(CVM.priceMode || '官网优惠价') + '</span>' +
+        '<span class="tiny muted">可用区：' + esc((region.zones || []).join(' / ') || '—') + '</span>' +
+        '<span class="tiny muted">' + (q ? '地域内搜索「' + esc(q) + '」：' + rows.length + ' 个配置（跨全部系列）' : '显示 ' + rows.length + ' / ' + (region.rows || []).length + ' 个配置') + '</span>' +
+      '</div>' + regionCoverHTML() +
       '<div class="table-wrap"><table class="data-table kb-table kb-price-table"><thead><tr>' +
         '<th>机型 / 规格</th><th class="kb-center">核 / 内存</th>' +
         '<th class="num">按量 T1<br>(元/小时)</th><th class="num">T2<br>(元/小时)</th><th class="num">T3<br>(元/小时)</th>' +
@@ -251,18 +311,20 @@
             '<td class="num kb-nowrap">' + esc(r[5]) + '</td>' +
             moneyCell(r[6]) + moneyCell(r[7]) + moneyCell(r[8]) + moneyCell(r[9]) + moneyCell(r[10]) +
           '</tr>';
-        }).join('') : '<tr><td colspan="10"><div class="empty"><div class="ico">' + icon('file') + '</div><h4>没有匹配的机型</h4><p>换个系列或关键词，如「4核8G」「SA5」。</p></div></td></tr>') +
+        }).join('') : '<tr><td colspan="10"><div class="empty"><div class="ico">' + icon('file') + '</div><h4>' + ((region.rows || []).length ? '没有匹配的机型' : '该地域暂无可售机型') + '</h4><p>换个地域、系列或关键词，如「4核8G」「SA5」。</p></div></td></tr>') +
       '</tbody></table></div>';
   }
 
   function groupHTML(g) {
     var body = g.kind === 'matrix' ? matrixHTML(g) : g.kind === 'table' ? tableHTML(g) : g.kind === 'price' ? priceTableHTML(g) : listHTML(g);
+    var note = g.kind === 'price' ? priceNote() : g.note;
+    var updated = g.kind === 'price' ? CVM.capturedAt : g.updated;
     return '<section class="card mt-3 kb-group" id="kb-' + esc(g.id) + '">' +
       '<div class="card-head"><div><h3>' + esc(g.title) + ' <span class="tag">' + esc(g.product) + '</span></h3><div class="sub">' + esc(g.desc) + '</div></div>' +
-      '<span class="tiny muted nowrap">官方更新 ' + esc(g.updated) + '</span></div>' +
+      '<span class="tiny muted nowrap">官方更新 ' + esc(updated) + '</span></div>' +
       (g.kind === 'matrix' || g.kind === 'table' || g.kind === 'price' ? '<div class="kb-scroll-hint">' + icon('arrow') + '<span>左右滑动查看完整报价</span></div>' : '') +
       '<div class="card-body' + (g.kind === 'matrix' || g.kind === 'table' ? ' flush' : g.kind === 'price' ? ' flush kb-price-body' : '') + '">' + body + '</div>' +
-      (g.note ? '<div class="kb-note">' + icon('alert') + '<span>' + esc(g.note) + '</span></div>' : '') +
+      (note ? '<div class="kb-note">' + icon('alert') + '<span>' + esc(note) + '</span></div>' : '') +
       '<div class="kb-src">' + sourcesHTML(g.sources) + '</div>' +
       '</section>';
   }
@@ -272,19 +334,19 @@
     var q = CD.ui.kbQuery || '';
     var filter = CD.ui.kbFilter || 'all';
     return '<div class="page-head"><div><h2>腾讯云 / WorkBuddy 官方报价知识库</h2>' +
-        '<p class="sub">第一张卡就是 <b>按核数的 CVM 机型价目</b>（' + CVM.rows.length + ' 个配置）：每个机型的不同核数、内存对应多少钱；后面是折扣口径、按量计费和 WorkBuddy 订阅价。报价前先在这里核对，再回到官方页面确认最新价格。</p></div>' +
+        '<p class="sub">覆盖 <b>' + (CVM.regions || []).length + ' 个地域</b>，每个地域都列出可用区；第一张卡就是 <b>按核数的 CVM 机型价目</b>，每个机型的不同核数、内存对应多少钱。报价前先在这里核对，再回到官方页面确认最新价格。</p></div>' +
         '<div class="page-actions"><a class="btn btn-outline" href="' + SOURCES.cvmCalc.url + '" target="_blank" rel="noopener">' + icon('calc') + '打开官方价格计算器</a></div>' +
       '</div>' +
-      '<div class="callout kb-warn">' + icon('alert') + '<div><b>价格会调整。</b>本页是 ' + SNAPSHOT_DATE + ' 从官方文档摘录的快照，仅用于报价口径参考；成交前以官方定价页、价格计算器与当期账单为准。</div></div>' +
+      '<div class="callout kb-warn">' + icon('alert') + '<div><b>价格会调整。</b>本页快照 <b>' + esc(CVM.capturedAt) + '</b>，共 ' + totalRows() + ' 条价格、' + (CVM.regions || []).length + ' 个地域；' + (CD.ui.kbSyncedAt ? '上次一键同步：' + esc(CD.ui.kbSyncedAt) + '。' : '点「同步最新报价」可拉取本页发布的最新快照。') + '成交前仍以官方定价页、价格计算器与当期账单为准。</div></div>' +
       '<div class="kb-quicknav">' +
-        '<button class="chip is-active" type="button" data-action="kb-jump" data-target="kb-cvm-instances">CVM 机型价目 ' + CVM.rows.length + ' 个</button>' +
+        '<button class="chip is-active" type="button" data-action="kb-jump" data-target="kb-cvm-instances">CVM 机型价目 ' + (currentRegion().rows || []).length + ' 个</button>' +
         '<button class="chip" type="button" data-action="kb-jump" data-target="kb-cvm-cn">包年包月折扣</button>' +
         '<button class="chip" type="button" data-action="kb-jump" data-target="kb-cvm-payg">按量计费</button>' +
         '<button class="chip" type="button" data-action="kb-jump" data-target="kb-wb-plans">WorkBuddy 订阅价</button>' +
       '</div>' +
       '<div class="kpis kpis-3">' +
-        '<div class="stat"><div class="stat-label">可查机型配置</div><div class="stat-value">' + CVM.rows.length + ' 个</div><div class="stat-foot">' + CVM.families.length + ' 个机型系列 · 按核数分档</div></div>' +
-        '<div class="stat"><div class="stat-label">覆盖产品</div><div class="stat-value">2 类</div><div class="stat-foot">腾讯云 CVM · WorkBuddy 企业版</div></div>' +
+        '<div class="stat"><div class="stat-label">地域覆盖</div><div class="stat-value">' + (CVM.regions || []).length + ' 个</div><div class="stat-foot">每个地域都列出可用区与采样区</div></div>' +
+        '<div class="stat"><div class="stat-label">当前地域配置</div><div class="stat-value">' + (currentRegion().rows || []).length + ' 个</div><div class="stat-foot">' + regionFamilies(currentRegion()).length + ' 个机型系列 · 按核数分档</div></div>' +
         '<div class="stat"><div class="stat-label">官方来源</div><div class="stat-value">' + Object.keys(SOURCES).length + ' 个</div><div class="stat-foot">每个分组底部可直接打开原文</div></div>' +
       '</div>' +
       '<div class="card kb-toolbar-card"><div class="card-body"><div class="kb-toolbar">' +
@@ -301,7 +363,9 @@
 
   CD.ui.kbQuery = CD.ui.kbQuery || '';
   CD.ui.kbFilter = CD.ui.kbFilter || 'all';
-  CD.ui.kbFamily = CD.ui.kbFamily || (CVM.families.indexOf('标准型SA9') >= 0 ? '标准型SA9' : 'all');
+  var DEFAULT_REGION = (CVM.regions || []).filter(function (r) { return r.name === '广州'; })[0] || (CVM.regions || [])[0];
+  CD.ui.kbRegion = CD.ui.kbRegion || (DEFAULT_REGION ? DEFAULT_REGION.name : '');
+  CD.ui.kbFamily = CD.ui.kbFamily || 'all';
 
   CD.actions['kb-jump'] = function (el) {
     var target = document.getElementById(el.getAttribute('data-target') || '');
@@ -311,6 +375,37 @@
   CD.actions['kb-filter'] = function (el) {
     CD.ui.kbFilter = el.getAttribute('data-k') || 'all';
     CD.refresh();
+  };
+
+  CD.actions['kb-sync'] = function (el) {
+    var btn = el;
+    var old = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = icon('refresh') + '同步中…'; }
+    fetch('kb-cvm-prices.json?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        var next = normalizeCvm(data);
+        var bad = !next.regions.length || !next.regions.some(function (r) { return Array.isArray(r.rows) && r.rows.length; });
+        if (bad) throw new Error('数据为空或格式不对');
+        var prev = CD.ui.kbRegion;
+        CVM = next;
+        CD.ui.kbRegion = CVM.regions.some(function (r) { return r.name === prev; }) ? prev : CVM.regions[0].name;
+        CD.ui.kbFamily = 'all';
+        CD.ui.kbSyncedAt = new Date().toLocaleString('zh-CN', { hour12: false });
+        SOURCES.cvmGz.updated = CVM.capturedAt;
+        CD.kb.cvm = CVM;
+        CD.refresh();
+        toast('已同步最新快照 · ' + CVM.capturedAt + ' · ' + CVM.regions.length + ' 个地域 · ' + totalRows() + ' 条价格');
+      })
+      .catch(function (err) {
+        toast('同步失败：' + err.message + '，继续使用本页快照', 'err');
+      })
+      .then(function () {
+        if (btn && document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = old; }
+      });
   };
 
   function rerenderList() {
@@ -327,7 +422,14 @@
   });
 
   document.addEventListener('change', function (e) {
-    if (!e.target || e.target.id !== 'kbFamily') return;
+    if (!e.target) return;
+    if (e.target.id === 'kbRegion') {
+      CD.ui.kbRegion = e.target.value || '';
+      CD.ui.kbFamily = 'all';
+      CD.refresh();
+      return;
+    }
+    if (e.target.id !== 'kbFamily') return;
     CD.ui.kbFamily = e.target.value || 'all';
     rerenderList();
   });
@@ -335,8 +437,8 @@
   CD.register('kb', {
     title: '报价知识库', crumb: '工作台 / 报价知识库', render: renderKB,
     actions: function () {
-      return '<button class="btn btn-primary" type="button" data-action="kb-jump" data-target="kb-cvm-instances">' + icon('calc') + '<span class="btn-label">查机型价 ' + CVM.rows.length + ' 个</span></button>' +
-        '<a class="btn btn-outline" href="' + SOURCES.wbBilling.url + '" target="_blank" rel="noopener">' + icon('file') + '<span class="btn-label">WorkBuddy 官方计费</span></a>';
+      return '<button class="btn btn-primary" type="button" data-action="kb-sync">' + icon('refresh') + '<span class="btn-label">一键同步报价</span></button>' +
+        '<button class="btn btn-outline" type="button" data-action="kb-jump" data-target="kb-cvm-instances">' + icon('calc') + '<span class="btn-label">查机型价</span></button>';
     }
   });
 

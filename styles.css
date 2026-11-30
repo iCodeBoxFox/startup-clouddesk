@@ -1023,3 +1023,18 @@ img, svg { vertical-align: middle; }
   .kb-quicknav { gap: 6px; }
   .kb-quicknav .chip { flex: 1 1 auto; justify-content: center; }
 }
+
+.kb-price-bar { justify-content: flex-start; }
+.kb-price-bar .kb-family .select { width: 180px; }
+.kb-price-bar .btn { flex: 0 0 auto; }
+.kb-price-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 18px; border-bottom: 1px solid var(--line-soft); background: var(--surface-2); }
+@media (max-width: 680px) {
+  .kb-price-bar .kb-family { width: 100%; }
+  .kb-price-bar .kb-family .select { width: 100%; }
+  .kb-price-bar .btn { width: 100%; }
+}
+
+.kb-region-cover { border-bottom: 1px solid var(--line-soft); }
+.kb-region-cover > summary { padding: 10px 18px; font-size: 12px; color: var(--primary); cursor: pointer; user-select: none; }
+.kb-region-cover > summary:hover { text-decoration: underline; }
+.kb-region-cover .table-wrap { border-top: 1px solid var(--line-soft); }
