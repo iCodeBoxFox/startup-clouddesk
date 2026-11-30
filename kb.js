@@ -1,0 +1,258 @@
+/* CloudDesk · 官方报价知识库
+ * 数据于 2026-11-30 从腾讯云官方文档摘录：CVM 价格总览、WorkBuddy Enterprise 版本说明 / 计费概述 / 计费说明。
+ * 官网价格会调整，报价前必须回到官方页面复核；本页只做快照与口径提醒，不作为长期有效报价。
+ */
+(function (root) {
+  'use strict';
+  var CD = root.CloudDesk;
+  var H = CD.helpers;
+  var esc = H.esc;
+  var icon = H.icon;
+
+  var SNAPSHOT_DATE = '2026-11-30';
+
+  var SOURCES = {
+    cvmPrice: { name: '云服务器 · 价格总览', url: 'https://cloud.tencent.com/document/product/213/2176', updated: '2026-05-06' },
+    cvmBuy: { name: '云服务器 · 官方定价页', url: 'https://buy.cloud.tencent.com/price/cvm/overview', updated: '实时' },
+    cvmCalc: { name: 'CVM 价格计算器', url: 'https://buy.cloud.tencent.com/price/cvm/calculator', updated: '实时' },
+    wbVersion: { name: 'WorkBuddy Enterprise · 版本说明', url: 'https://cloud.tencent.com/document/product/1831/134332', updated: '2026-11-29' },
+    wbBilling: { name: 'WorkBuddy Enterprise · 计费概述', url: 'https://cloud.tencent.com/document/product/1831/134333', updated: '2026-09-29' },
+    wbRules: { name: 'WorkBuddy Enterprise · 计费说明', url: 'https://cloud.tencent.com/document/product/1831/134334', updated: '2026-10-27' },
+    wbNotice: { name: 'CodeBuddy、WorkBuddy 计费方案调整公告', url: 'https://cloud.tencent.com/announce/detail/2270', updated: '2026-05-15' }
+  };
+
+  var GROUPS = [
+    {
+      id: 'cvm-cn', product: '腾讯云 CVM', title: '包年包月时长折扣（中国内地）',
+      desc: '适用广州、北京、上海、南京地域。折扣只作用于 CPU 与内存，不含镜像、系统盘、数据盘和带宽。',
+      kind: 'matrix', updated: '2026-05-06', sources: ['cvmPrice'],
+      columns: ['1–2 个月', '3–5 个月', '6–11 个月', '1 年', '2 年', '3 年', '4 年', '5 年'],
+      rows: [
+        { label: 'A 类 · 标准型 S5', sub: '2019-09-17 起购买 / 续费享特惠', cells: ['87折', '78折', '73折', '64折', '54折', '39折', '33折', '27折'] },
+        { label: 'B 类 · 标准型 / 内存型', sub: 'SA9、SA5、S8、S6、S5；MA9、M9、M6、M5 等', cells: ['—', '—', '88折', '64折', '54折', '39折', '35折', '3折'] },
+        { label: '通用 · 其余机型与地域', sub: '不在 A / B / C 类范围内的机型或地域', cells: ['—', '—', '88折', '83折', '70折', '5折', '5折', '5折'] }
+      ],
+      note: '包年包月刊例价单位为元/月。2023-06-01 起 S6、SA2、SA3 及内存型 M5、M6、MA2、MA3 纳入特惠时长折扣。具体机型单价随地域、配置和活动变化，请用官方价格计算器按配置查，再套用本表折扣。'
+    },
+    {
+      id: 'cvm-intl', product: '腾讯云 CVM', title: '包年包月时长折扣（境外地域）',
+      desc: '适用中国香港、新加坡、雅加达、曼谷、东京、首尔、硅谷、法兰克福、弗吉尼亚、圣保罗，覆盖所有在售机型。',
+      kind: 'matrix', updated: '2026-05-06', sources: ['cvmPrice'],
+      columns: ['1–5 个月', '6–11 个月', '1 年', '2 年', '3 年', '4 年', '5 年'],
+      rows: [
+        { label: 'C 类 · 所有在售机型', sub: '境外地域按量计费另享 78 折', cells: ['77折', '68折', '64折', '54折', '5折', '5折', '5折'] }
+      ],
+      note: '境外地域包年包月折扣同样只涉及 CPU 与内存，不含网络和磁盘费用。'
+    },
+    {
+      id: 'cvm-payg', product: '腾讯云 CVM', title: '按量计费与三级阶梯价',
+      desc: '按秒计费、按小时结算；价格计算器展示的是第一阶梯价。',
+      kind: 'table', updated: '2026-05-06', sources: ['cvmPrice', 'cvmCalc'],
+      headers: ['计费项', '官方规则', '说明'],
+      align: ['left', 'left', 'left'],
+      rows: [
+        ['第一阶梯', '官方刊例价（元/小时）', '新购与存量实例都按阶梯价标准计费'],
+        ['第二阶梯', '第一阶梯价 × 50%', '同一配置累计用量进入第二阶梯后'],
+        ['第三阶梯', '第一阶梯价 × 34%', '继续累计后进入第三阶梯'],
+        ['境外地域', '按量计费 78 折', '只涉及实例 CPU / 内存'],
+        ['关机不收费', '符合条件时暂停收取实例费用', '不符合条件时关机后继续正常收费']
+      ],
+      note: '不支持三级阶梯的机型，三档价格相同；变更配置后从新配置的第一阶梯重新累计。'
+    },
+    {
+      id: 'cvm-scope', product: '腾讯云 CVM', title: '报价边界与续费提醒',
+      desc: '拿 CVM 官方价做客户报价前，先把这五条口径对齐，避免把不含项算进成交价。',
+      kind: 'list', updated: '2026-05-06', sources: ['cvmPrice', 'cvmBuy', 'cvmCalc'],
+      items: [
+        '实例价格只含 CPU 与内存；镜像、系统盘、数据盘、公网带宽单独计费。',
+        '包年包月刊例价单位是元/月；按量计费单位是元/小时。',
+        '购买页展示的是新购价；续费、调整配置的价格可能不同，续费前要重新核价，不能直接沿上一年年费。',
+        '特惠时长折扣只作用在 CPU 与内存，不含网络和磁盘费用。',
+        '官网价格会根据情况调整，最终以官方定价页和价格计算器为准，不作为长期有效报价。'
+      ]
+    },
+    {
+      id: 'wb-plans', product: 'WorkBuddy', title: 'WorkBuddy 企业版订阅价',
+      desc: '按用户数量按月 / 按年订阅；企业版创建后无法变更版本（旗舰版 / 专享版）。',
+      kind: 'table', updated: '2026-09-29', sources: ['wbBilling', 'wbVersion'],
+      headers: ['版本', '部署方式', '起购', '按月', '按年', '每月赠送'],
+      align: ['left', 'left', 'center', 'num', 'num', 'num'],
+      rows: [
+        ['企业旗舰版', '腾讯云共享 VPC', '1 坐席', '198 元/人/月', '2,376 元/人/年', '2,000 Credits/人'],
+        ['企业专享版', '腾讯云专享 VPC', '100 坐席', '316 元/人/月', '3,792 元/人/年', '2,000 Credits/人'],
+        ['企业私有化版', '企业私有化', '咨询售前', '咨询', '咨询', '无用量限制']
+      ],
+      note: 'Credits 在团队内共享、每月刷新，对话问答不限频；许可证数量决定可同时使用的人数。'
+    },
+    {
+      id: 'wb-addons', product: 'WorkBuddy', title: 'WorkBuddy 加量包',
+      desc: '企业旗舰版、企业专享版可按需购买；预付费，先购买后抵扣。',
+      kind: 'table', updated: '2026-09-29', sources: ['wbBilling', 'wbRules'],
+      headers: ['有效期', '加量包规格', '官方价'],
+      align: ['left', 'left', 'num'],
+      rows: [
+        ['6 个月', '2,000 Credits', '100 元'],
+        ['6 个月', '5,000 Credits', '245 元'],
+        ['6 个月', '10,000 Credits', '480 元'],
+        ['6 个月', '50,000 Credits', '2,375 元'],
+        ['6 个月', '200,000 Credits', '9,200 元']
+      ],
+      note: '加量包不能独立于企业版使用；到期后未使用的剩余用量自动失效。2026-03-11 前购买的有效期为 1 个月。'
+    },
+    {
+      id: 'wb-rules', product: 'WorkBuddy', title: '计费、续费与到期规则',
+      desc: '续费报价与到期提醒要按这些官方规则解释，避免把「按月价 × 12」直接当成续费年价。',
+      kind: 'list', updated: '2026-10-27', sources: ['wbRules', 'wbVersion'],
+      items: [
+        '付费方式为预付费，先购买后抵扣；系统优先抵扣最先到期的 Credits（月固定用量、加量包）。',
+        '企业订阅有效期为开通当日至次月同日 23:59:59；到期前建议开启自动续费，避免业务中断。',
+        '企业到期或没有可用 Credits 时企业自动失效，将无法继续使用产品功能。',
+        '加量包有效期 6 个月，到期未使用自动失效；企业版到期时无法抵扣加量包。',
+        '使用自定义模型时不消耗 Credits；管理员可给每个成员设置周期用量上限。',
+        '旗舰版内置腾讯文档、腾讯乐享知识库等办公协同权益，购买后可另行升级增强权益。'
+      ]
+    },
+    {
+      id: 'wb-changes', product: 'WorkBuddy', title: '价格调整记录与核对日期',
+      desc: '官方报价会调整，这一组专门记录变更，报价时先看这里有没有新口径。',
+      kind: 'list', updated: '2026-11-30', sources: ['wbNotice', 'wbBilling', 'wbVersion', 'wbRules'],
+      items: [
+        '2026-05-15 起执行新的企业版计费方案；当前旗舰版 198 元/人/月、专享版 316 元/人/月（见计费概述）。',
+        '计费说明中的计费示例仍按 78 元/人/月 计算，属于调整前口径；当前报价以计费概述与版本说明为准。',
+        '2026-05-15 至 2026-08-14 期间新购（不含续费 / 扩容）企业旗舰版，首月每个坐席额外赠送 2,000 Credits。',
+        '官方文档更新时间：版本说明 2026-11-29、计费概述 2026-09-29、计费说明 2026-10-27、CVM 价格总览 2026-05-06。',
+        '本知识库快照摘录于 ' + SNAPSHOT_DATE + '；之后官方若调整价格，以官方页面为准。'
+      ]
+    }
+  ];
+
+  var FILTERS = [
+    { k: 'all', label: '全部' },
+    { k: '腾讯云 CVM', label: '腾讯云 CVM' },
+    { k: 'WorkBuddy', label: 'WorkBuddy' }
+  ];
+
+  function groupText(g) {
+    var parts = [g.title, g.desc, g.product].concat(g.headers || [], g.columns || []);
+    (g.rows || []).forEach(function (r) {
+      if (Array.isArray(r)) parts = parts.concat(r);
+      else parts = parts.concat([r.label, r.sub], r.cells || []);
+    });
+    (g.items || []).forEach(function (t) { parts.push(t); });
+    return parts.join(' ').toLowerCase();
+  }
+
+  function visibleGroups() {
+    var q = String(CD.ui.kbQuery || '').trim().toLowerCase();
+    return GROUPS.filter(function (g) {
+      if (CD.ui.kbFilter !== 'all' && g.product !== CD.ui.kbFilter) return false;
+      return !q || groupText(g).indexOf(q) >= 0;
+    });
+  }
+
+  function cellClass(g, i) {
+    if (i === 0) return ' class="main-cell"';
+    var a = g.align && g.align[i] ? g.align[i] : 'num';
+    if (a === 'center') return ' class="kb-center kb-nowrap"';
+    if (a === 'num') return ' class="num kb-nowrap"';
+    return '';
+  }
+
+  function matrixHTML(g) {
+    return '<div class="table-wrap"><table class="data-table kb-table kb-matrix"><thead><tr><th>机型 / 地域</th>' +
+      g.columns.map(function (c) { return '<th class="num">' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      g.rows.map(function (r) {
+        return '<tr><td><div class="main-cell">' + esc(r.label) + '</div><div class="sub-cell">' + esc(r.sub) + '</div></td>' +
+          r.cells.map(function (v) {
+            return '<td class="num ' + (v === '—' ? 'muted' : 'strong') + '">' + esc(v) + '</td>';
+          }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  function tableHTML(g) {
+    return '<div class="table-wrap"><table class="data-table kb-table"><thead><tr>' +
+      g.headers.map(function (h, i) {
+        var a = g.align && g.align[i] ? g.align[i] : (i === 0 ? 'left' : 'num');
+        return '<th' + (a === 'num' ? ' class="num"' : a === 'center' ? ' class="kb-center"' : '') + '>' + esc(h) + '</th>';
+      }).join('') +
+      '</tr></thead><tbody>' + g.rows.map(function (row) {
+        return '<tr>' + row.map(function (v, i) {
+          return '<td' + cellClass(g, i) + '>' + esc(v) + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  function listHTML(g) {
+    return '<ul class="kb-list">' + g.items.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>';
+  }
+
+  function sourcesHTML(ids) {
+    return ids.map(function (id) {
+      var s = SOURCES[id];
+      if (!s) return '';
+      return '<a class="kb-source" href="' + esc(s.url) + '" target="_blank" rel="noopener">' + icon('file') + '<span>' + esc(s.name) + '</span><em>' + esc(s.updated) + '</em></a>';
+    }).join('');
+  }
+
+  function groupHTML(g) {
+    var body = g.kind === 'matrix' ? matrixHTML(g) : g.kind === 'table' ? tableHTML(g) : listHTML(g);
+    return '<section class="card mt-3 kb-group">' +
+      '<div class="card-head"><div><h3>' + esc(g.title) + ' <span class="tag">' + esc(g.product) + '</span></h3><div class="sub">' + esc(g.desc) + '</div></div>' +
+      '<span class="tiny muted nowrap">官方更新 ' + esc(g.updated) + '</span></div>' +
+      (g.kind === 'matrix' || g.kind === 'table' ? '<div class="kb-scroll-hint">' + icon('arrow') + '<span>左右滑动查看完整报价</span></div>' : '') +
+      '<div class="card-body' + (g.kind === 'matrix' || g.kind === 'table' ? ' flush' : '') + '">' + body + '</div>' +
+      (g.note ? '<div class="kb-note">' + icon('alert') + '<span>' + esc(g.note) + '</span></div>' : '') +
+      '<div class="kb-src">' + sourcesHTML(g.sources) + '</div>' +
+      '</section>';
+  }
+
+  function renderKB() {
+    var groups = visibleGroups();
+    var q = CD.ui.kbQuery || '';
+    var filter = CD.ui.kbFilter || 'all';
+    return '<div class="page-head"><div><h2>腾讯云 / WorkBuddy 官方报价知识库</h2>' +
+        '<p class="sub">把腾讯云服务器（CVM）与 WorkBuddy 企业版的官方报价口径摘成一张表：包年包月折扣、按量阶梯、订阅价、加量包和续费规则。报价前先在这里核对，再回到官方页面确认最新价格。</p></div>' +
+        '<div class="page-actions"><a class="btn btn-outline" href="' + SOURCES.cvmCalc.url + '" target="_blank" rel="noopener">' + icon('calc') + '打开官方价格计算器</a></div>' +
+      '</div>' +
+      '<div class="callout kb-warn">' + icon('alert') + '<div><b>价格会调整。</b>本页是 ' + SNAPSHOT_DATE + ' 从官方文档摘录的快照，仅用于报价口径参考；成交前以官方定价页、价格计算器与当期账单为准。</div></div>' +
+      '<div class="kpis kpis-3">' +
+        '<div class="stat"><div class="stat-label">官方报价分组</div><div class="stat-value">' + GROUPS.length + ' 组</div><div class="stat-foot">CVM 折扣 / 按量阶梯 / WorkBuddy 订阅与加量包</div></div>' +
+        '<div class="stat"><div class="stat-label">覆盖产品</div><div class="stat-value">2 类</div><div class="stat-foot">腾讯云 CVM · WorkBuddy 企业版</div></div>' +
+        '<div class="stat"><div class="stat-label">官方来源</div><div class="stat-value">' + Object.keys(SOURCES).length + ' 个</div><div class="stat-foot">每个分组底部可直接打开原文</div></div>' +
+      '</div>' +
+      '<div class="card kb-toolbar-card"><div class="card-body"><div class="kb-toolbar">' +
+        '<div class="field kb-search"><label for="kbQuery">搜索报价</label><input class="input" id="kbQuery" type="search" value="' + esc(q) + '" placeholder="机型、版本或价格，如 SA5 / 198 / 加量包"></div>' +
+        '<div class="chips">' + FILTERS.map(function (f) {
+          return '<button class="chip ' + (filter === f.k ? 'is-active' : '') + '" type="button" data-action="kb-filter" data-k="' + esc(f.k) + '">' + esc(f.label) + '</button>';
+        }).join('') + '</div>' +
+      '</div></div></div>' +
+      '<div id="kbList">' + (groups.length ? groups.map(groupHTML).join('') : '<div class="card mt-3"><div class="empty"><div class="ico">' + icon('file') + '</div><h4>没有匹配的报价</h4><p>换一个关键词，或切回「全部」。</p></div></div>') + '</div>' +
+      '<div class="card mt-4"><div class="card-head"><div><h3>官方来源</h3><div class="sub">快照摘录自以下页面；更新时间以官方文档为准</div></div></div><div class="card-body"><div class="kb-sources">' +
+        Object.keys(SOURCES).map(function (id) { return sourcesHTML([id]); }).join('') +
+      '</div></div></div>';
+  }
+
+  CD.ui.kbQuery = CD.ui.kbQuery || '';
+  CD.ui.kbFilter = CD.ui.kbFilter || 'all';
+
+  CD.actions['kb-filter'] = function (el) {
+    CD.ui.kbFilter = el.getAttribute('data-k') || 'all';
+    CD.refresh();
+  };
+
+  document.addEventListener('input', function (e) {
+    if (!e.target || e.target.id !== 'kbQuery') return;
+    CD.ui.kbQuery = e.target.value;
+    var box = document.getElementById('kbList');
+    if (!box) return;
+    var groups = visibleGroups();
+    box.innerHTML = groups.length ? groups.map(groupHTML).join('') : '<div class="card mt-3"><div class="empty"><div class="ico">' + icon('file') + '</div><h4>没有匹配的报价</h4><p>换一个关键词，或切回「全部」。</p></div></div>';
+  });
+
+  CD.register('kb', {
+    title: '报价知识库', crumb: '工作台 / 报价知识库', render: renderKB,
+    actions: function () { return '<a class="btn btn-outline" href="' + SOURCES.wbBilling.url + '" target="_blank" rel="noopener">' + icon('file') + '<span class="btn-label">WorkBuddy 官方计费</span></a>'; }
+  });
+
+  CD.kb = { snapshotDate: SNAPSHOT_DATE, sources: SOURCES, groups: GROUPS };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

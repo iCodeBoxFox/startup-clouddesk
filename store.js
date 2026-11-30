@@ -282,13 +282,15 @@
       return c;
     },
 
-    generateRenewalQuote: function (customerId, uplift, seats) {
+    generateRenewalQuote: function (customerId, uplift, seats, dealAmount) {
       var c = this.customer(customerId);
       if (!c) return null;
       var rate = uplift == null ? 0.05 : uplift;
       var list = Math.round(c.annualFee * 1.15 / 100) * 100;
       var cost = Math.round(c.cost * 1.02 / 100) * 100;
-      var deal = Math.round(c.annualFee * (1 + rate) / 100) * 100;
+      var custom = Number(dealAmount);
+      var deal = isFinite(custom) && custom > 0 ? custom : Math.round(c.annualFee * (1 + rate) / 100) * 100;
+      var delta = c.annualFee > 0 ? deal / c.annualFee - 1 : 0;
       var q = this.createQuote({
         customerId: c.id,
         customerName: c.name,
@@ -296,10 +298,10 @@
         seats: seats != null ? seats : c.seats,
         listAmount: list,
         unitCost: cost,
-        discount: list > 0 ? deal / list : 1,
+        discount: list > 0 ? deal / list : 0,
         deliveryCost: 1200,
         source: 'renewal',
-        note: '续费报价：按上一年年费上浮 ' + Math.round(rate * 100) + '% 生成，有效期 ' + this.state.settings.validityDays + ' 天。'
+        note: '续费报价：成交价 ¥' + Math.round(deal).toLocaleString('zh-CN') + '，较上一年年费 ' + (delta > 0 ? '+' : '') + (delta * 100).toFixed(1) + '%，有效期 ' + this.state.settings.validityDays + ' 天。'
       });
       c.stage = '报价中';
       c.lastQuoteId = q.id;

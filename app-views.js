@@ -171,47 +171,131 @@
     closeModal(); refresh(); toast('已归档流失原因', 'warn');
   };
 
+  /* 续费报价：默认建议价 + 快捷让利 + 人工输入成交价 */
+  var RENEW_PRESETS = [
+    { label: '让利 15%', factor: 0.85 },
+    { label: '让利 10%', factor: 0.9 },
+    { label: '让利 5%', factor: 0.95 },
+    { label: '原价续', factor: 1 },
+    { label: '上浮 5%', factor: 1.05 }
+  ];
+
+  function renewBase(c) {
+    return {
+      list: Math.round(c.annualFee * 1.15 / 100) * 100,
+      cost: Math.round(c.cost * 1.02 / 100) * 100
+    };
+  }
+
+  function renewCalc(c, deal) {
+    var s = Store.state.settings;
+    var b = renewBase(c);
+    var d = Number(deal) || 0;
+    var r = E.calcQuote({
+      listAmount: b.list, unitCost: b.cost, discount: b.list > 0 ? d / b.list : 0,
+      vatRate: s.vatRate, rebateRate: s.rebateRate, prepayRatio: s.prepayRatio,
+      paymentDays: s.paymentDays, capitalRate: s.capitalRate, deliveryCost: 1200,
+      targetMargin: s.targetMargin, minMargin: s.minMargin
+    });
+    return { list: b.list, cost: b.cost, r: r, delta: c.annualFee > 0 ? d / c.annualFee - 1 : 0 };
+  }
+
+  function renewRiskHTML(c, deal) {
+    var r = renewCalc(c, deal).r;
+    if (!(deal > 0)) return '<div class="risk-box risk-warn">' + icon('alert') + '<div>请填写续费成交价；可以直接输入想让的价，不受快捷选项限制。</div></div>';
+    if (r.floorAmount == null) return '<div class="risk-box risk-warn">' + icon('alert') + '<div>' + esc(r.floorError) + '</div></div>';
+    if (r.dealAmount < r.floorAmount - E.EPS) return '<div class="risk-box risk-warn">' + icon('alert') + '<div>成交价低于最低成交价 ' + fmtMoney(r.floorAmount) + '，生成后进入 G1 审批，审批前不能对客。</div></div>';
+    return '<div class="risk-box risk-ok">' + icon('shield') + '<div>高于最低成交价 ' + fmtMoney(r.floorAmount) + '，生成后自动锁单，并保留价格快照。</div></div>';
+  }
+
+  function renewFiguresHTML(c, deal) {
+    var x = renewCalc(c, deal);
+    var r = x.r;
+    return '<div><span>上一年年费</span><strong>' + fmtMoney(c.annualFee) + '</strong></div>' +
+      '<div><span>较上一年</span><strong id="renewDelta">' + (x.delta > 0 ? '+' : '') + fmtPct(x.delta, 1) + '</strong></div>' +
+      '<div><span>新年度标价</span><strong id="renewList">' + fmtMoney(x.list) + '</strong></div>' +
+      '<div><span>续费折扣</span><strong id="renewDiscount">' + fmtPct(x.list > 0 ? r.dealAmount / x.list : 0, 1) + '</strong></div>' +
+      '<div><span>最低成交价</span><strong id="renewFloor">' + (r.floorAmount != null ? fmtMoney(r.floorAmount) : '无解') + '</strong></div>' +
+      '<div><span>预估净收入</span><strong id="renewNet">' + fmtMoney(r.netProfit) + '</strong></div>' +
+      '<div><span>净利率</span><strong id="renewMargin">' + fmtPct(r.netMargin, 1) + '</strong></div>' +
+      '<div><span>成本（含税）</span><strong>' + fmtMoney(x.cost) + '</strong></div>';
+  }
+
+  function applyRenewPrice(input) {
+    var c = Store.customer(input.getAttribute('data-renew-id'));
+    if (!c) return;
+    var deal = Math.max(0, num(input.value));
+    var x = renewCalc(c, deal);
+    var r = x.r;
+    var btn = $('[data-action="create-renewal"]');
+    if (btn) {
+      btn.setAttribute('data-deal', String(deal));
+      btn.disabled = !(deal > 0);
+    }
+    var set = function (id, text, color) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = text;
+      if (color) el.style.color = color;
+    };
+    set('renewDelta', (x.delta > 0 ? '+' : '') + fmtPct(x.delta, 1), x.delta < 0 ? 'var(--warn)' : '');
+    set('renewList', fmtMoney(x.list));
+    set('renewDiscount', fmtPct(x.list > 0 ? r.dealAmount / x.list : 0, 1));
+    set('renewFloor', r.floorAmount != null ? fmtMoney(r.floorAmount) : '无解');
+    set('renewNet', fmtMoney(r.netProfit));
+    set('renewMargin', fmtPct(r.netMargin, 1), r.netMargin < Store.state.settings.minMargin ? 'var(--danger)' : 'var(--ok)');
+    var risk = document.getElementById('renewRisk');
+    if (risk) risk.innerHTML = renewRiskHTML(c, deal);
+  }
+
+  document.addEventListener('input', function (e) {
+    if (e.target && e.target.id === 'renewDeal') applyRenewPrice(e.target);
+  });
+
   CD.actions['renew-modal'] = function (el) {
     var c = Store.customer(el.getAttribute('data-id'));
     if (!c) return;
+    var b = renewBase(c);
     var uplift = num(el.getAttribute('data-uplift') || 0.05);
-    var s = Store.state.settings;
-    var list = Math.round(c.annualFee * 1.15 / 100) * 100;
     var deal = Math.round(c.annualFee * (1 + uplift) / 100) * 100;
-    var cost = Math.round(c.cost * 1.02 / 100) * 100;
-    var r = E.calcQuote({ listAmount: list, unitCost: cost, discount: list ? deal / list : 1, vatRate: s.vatRate, rebateRate: s.rebateRate, prepayRatio: s.prepayRatio, paymentDays: s.paymentDays, capitalRate: s.capitalRate, deliveryCost: 1200, targetMargin: s.targetMargin, minMargin: s.minMargin });
-    var need = r.floorAmount != null && r.dealAmount < r.floorAmount;
-    var up = [0, 0.05, 0.08, 0.1];
+    var presetDeals = RENEW_PRESETS.map(function (p) { return Math.round(c.annualFee * p.factor / 100) * 100; });
     openModal({
       title: '续费报价 · ' + c.name,
       sub: esc(c.product) + ' · 到期 ' + esc(c.expiry),
-      body: '<div class="between" style="margin-bottom:12px"><span class="small" style="font-weight:600">选择年费上浮</span><span class="tiny muted">续费不是原价续，成本每年都在动</span></div>' +
-        '<div class="chips" style="margin-bottom:14px">' + up.map(function (u) {
-          return '<button class="chip ' + (Math.abs(u - uplift) < 0.001 ? 'is-active' : '') + '" type="button" data-action="renew-modal" data-id="' + c.id + '" data-uplift="' + u + '">' + (u === 0 ? '不涨价' : '+' + Math.round(u * 100) + '%') + '</button>';
+      body: '<div class="field"><label for="renewDeal">续费成交价（含税）</label>' +
+          '<div class="input-affix"><input class="input num" id="renewDeal" type="number" min="0" step="100" value="' + deal + '" data-renew-id="' + c.id + '" data-renew-list="' + b.list + '" data-renew-cost="' + b.cost + '"><span class="affix">元</span></div>' +
+          '<span class="help">默认按上一年年费上浮 5% 给建议价；老客户、大客户可以直接输入任意成交价，让利不受选项限制。</span></div>' +
+        '<div class="chips" style="margin:12px 0 14px">' + RENEW_PRESETS.map(function (p, i) {
+          return '<button class="chip' + (Math.abs(presetDeals[i] - deal) < 1 ? ' is-active' : '') + '" type="button" data-action="renew-preset" data-deal="' + presetDeals[i] + '">' + p.label + '</button>';
         }).join('') + '</div>' +
-        '<div class="kv-list" style="margin-bottom:12px">' +
-          '<div><span>上一年年费</span><strong>' + fmtMoney(c.annualFee) + '</strong></div>' +
-          '<div><span>新年度标价</span><strong>' + fmtMoney(list) + '</strong></div>' +
-          '<div><span>建议续费价（含税）</span><strong>' + fmtMoney(r.dealAmount) + '</strong></div>' +
-          '<div><span>续费折扣</span><strong>' + fmtPct(list > 0 ? r.dealAmount / list : 1, 1) + '</strong></div>' +
-          '<div><span>最低成交价</span><strong>' + (r.floorAmount != null ? fmtMoney(r.floorAmount) : '无解') + '</strong></div>' +
-          '<div><span>预估净收入</span><strong>' + fmtMoney(r.netProfit) + '</strong></div>' +
-          '<div><span>净利率</span><strong>' + fmtPct(r.netMargin, 1) + '</strong></div>' +
-          '<div><span>成本（含税）</span><strong>' + fmtMoney(cost) + '</strong></div>' +
-        '</div>' +
-        (need ? '<div class="risk-box risk-warn">' + icon('alert') + '<div>建议价低于底线，生成后会进入 G1 审批。</div></div>' : '<div class="risk-box risk-ok">' + icon('shield') + '<div>高于底线，生成后自动锁单，并保留价格快照。</div></div>') +
-        '<p class="help mt-2">生成后会写入客户台账与报价单台账，客户版 PDF 不含成本与返佣。</p>',
+        '<div class="kv-list" style="margin-bottom:12px">' + renewFiguresHTML(c, deal) + '</div>' +
+        '<div id="renewRisk">' + renewRiskHTML(c, deal) + '</div>' +
+        '<p class="help mt-2">生成后会写入客户台账与报价单台账；客户版 PDF 不含成本与返佣。官方价参考：<a href="#/kb">报价知识库</a>。</p>',
       footer: '<button class="btn btn-ghost" type="button" data-action="close-modal">取消</button>' +
-        '<button class="btn btn-primary" type="button" data-action="create-renewal" data-id="' + c.id + '" data-uplift="' + uplift + '">' + icon('file') + '生成续费报价单</button>'
+        '<button class="btn btn-primary" type="button" data-action="create-renewal" data-id="' + c.id + '" data-deal="' + deal + '">' + icon('file') + '生成续费报价单</button>'
     });
+    applyRenewPrice(document.getElementById('renewDeal'));
+  };
+
+  CD.actions['renew-preset'] = function (el) {
+    var input = document.getElementById('renewDeal');
+    if (!input) return;
+    input.value = el.getAttribute('data-deal');
+    applyRenewPrice(input);
+    $$('.chip[data-action="renew-preset"]').forEach(function (b) { b.classList.toggle('is-active', b === el); });
   };
 
   CD.actions['create-renewal'] = function (el) {
-    var c = Store.generateRenewalQuote(el.getAttribute('data-id'), num(el.getAttribute('data-uplift')));
+    var deal = num(el.getAttribute('data-deal'));
+    var c = Store.customer(el.getAttribute('data-id'));
     if (!c) return;
+    if (!(deal > 0)) { toast('请先填写续费成交价', 'err'); return; }
+    if (deal > renewBase(c).list * 1.5) { toast('续费成交价不能超过标价的 1.5 倍', 'err'); return; }
+    var q = Store.generateRenewalQuote(c.id, null, null, deal);
+    if (!q) return;
     closeModal(); refresh();
-    if (CD.openQuote) CD.openQuote(c.id, true);
-    toast('续费报价已生成 · ' + c.no);
+    if (CD.openQuote) CD.openQuote(q.id, true);
+    toast('续费报价已生成 · ' + q.no);
   };
 
   CD.actions['add-customer-modal'] = function () {

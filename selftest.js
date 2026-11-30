@@ -55,6 +55,9 @@
       t.step('7 天提醒发送', '记录时间 ' + (c.reminders[7] || '—') + ' · 阶段 ' + c.stage, !!c.reminders[7]);
       var rq = Store.generateRenewalQuote('c1', 0.05);
       t.step('生成续费报价', '编号 ' + rq.no + ' · 成交 ' + money(rq.dealAmount) + ' · 净利率 ' + pct(rq.result.netMargin), rq.source === 'renewal' && rq.dealAmount > 0);
+      var c2 = Store.customer('c2');
+      var custom = Store.generateRenewalQuote('c2', null, null, 100000);
+      t.step('手动输入续费成交价', '成交 ' + money(custom.dealAmount) + ' · 较上一年 ' + pct(custom.dealAmount / c2.annualFee - 1) + ' · 状态 ' + custom.status, Math.abs(custom.dealAmount - 100000) < 1 && custom.dealAmount < c2.annualFee);
       t.step('客户阶段迁移', '阶段 = 报价中 · 关联 ' + rq.no, c.stage === '报价中' && c.lastQuoteId === rq.id);
       Store.markRenewed('c1');
       t.step('标记已续费', '客户状态 ' + c.status + ' · 阶段 ' + c.stage, c.status === 'renewed');
