@@ -392,6 +392,7 @@
         if (bad) throw new Error('数据为空或格式不对');
         var prev = CD.ui.kbRegion;
         CVM = next;
+        root.CloudDeskKbCvm = CVM;
         CD.ui.kbRegion = CVM.regions.some(function (r) { return r.name === prev; }) ? prev : CVM.regions[0].name;
         CD.ui.kbFamily = 'all';
         CD.ui.kbSyncedAt = new Date().toLocaleString('zh-CN', { hour12: false });

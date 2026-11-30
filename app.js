@@ -10,6 +10,7 @@
   CD.views = CD.views || {};
   CD.actions = CD.actions || {};
   CD.ui = CD.ui || { quoteFilter: 'all', customerFilter: 'all', leadFilter: 'all' };
+  CD.ui.cvmPick = CD.ui.cvmPick || { region: '广州', family: '', spec: '', term: 'year', qty: 1, purchase: 0.85 };
 
   var draft = null;
   var quick = { listAmount: 120000, unitCost: 82000, targetMargin: 0.15 };
@@ -564,13 +565,109 @@
       capitalRate: s.capitalRate,
       deliveryCost: 3000,
       targetMargin: s.targetMargin,
-      note: ''
+      note: '',
+      kbRef: null
     };
   }
   function getDraft() {
     if (!draft) draft = defaultDraft();
     return draft;
   }
+
+  /* ---------- 腾讯云机型价选型（知识库 → 报价引擎） ---------- */
+  function cvmData() {
+    var raw = root.CloudDeskKbCvm;
+    if (!raw || !Array.isArray(raw.regions) || !raw.regions.length) return null;
+    return raw;
+  }
+  function cvmFamilies(region) {
+    var seen = {}, out = [];
+    ((region && region.rows) || []).forEach(function (r) {
+      if (!seen[r[0]]) { seen[r[0]] = 1; out.push(r[0]); }
+    });
+    return out;
+  }
+  var CVM_TERMS = { month: { label: '包月', idx: 7 }, year: { label: '包年', idx: 8 }, y3: { label: '3 年', idx: 9 }, y5: { label: '5 年', idx: 10 } };
+  function cvmPickState() {
+    var data = cvmData();
+    if (!data) return null;
+    var st = CD.ui.cvmPick || {};
+    var region = null;
+    for (var i = 0; i < data.regions.length; i++) if (data.regions[i].name === st.region) region = data.regions[i];
+    if (!region) region = data.regions.filter(function (r) { return r.name === '广州'; })[0] || data.regions[0];
+    var fams = cvmFamilies(region);
+    var family = fams.indexOf(st.family) >= 0 ? st.family : fams[0];
+    var specs = (region.rows || []).filter(function (r) { return r[0] === family; });
+    var spec = specs.filter(function (r) { return r[1] === st.spec; })[0] || specs[0];
+    var term = CVM_TERMS[st.term] ? st.term : 'year';
+    var qty = Math.max(1, Math.round(Number(st.qty) || 1));
+    var purchase = clamp(Number(st.purchase) || 0.85, 0.1, 1.5);
+    return { data: data, region: region, fams: fams, family: family, specs: specs, spec: spec, term: term, qty: qty, purchase: purchase };
+  }
+  function cvmTermPrice(row, term) {
+    if (!row) return 0;
+    return Number(row[CVM_TERMS[term].idx]) || 0;
+  }
+  function cvmPickPreviewHTML(st) {
+    if (!st || !st.spec) return '<div class="empty" style="padding:18px">该系列暂无可售规格</div>';
+    var row = st.spec;
+    var unit = cvmTermPrice(row, st.term);
+    var list = Math.round(unit * st.qty);
+    var cost = Math.round(list * st.purchase);
+    var money = function (v) { return v > 0 ? fmtMoney(v, v < 1000 ? 2 : 0) : '—'; };
+    return '<div class="kv-list" style="margin-top:12px">' +
+        '<div><span>官方包月</span><strong>' + money(Number(row[7])) + '</strong></div>' +
+        '<div><span>官方包年</span><strong>' + money(Number(row[8])) + '</strong></div>' +
+        '<div><span>官方 3 年</span><strong>' + money(Number(row[9])) + '</strong></div>' +
+        '<div><span>官方 5 年</span><strong>' + money(Number(row[10])) + '</strong></div>' +
+        '<div><span>本单标价（' + esc(CVM_TERMS[st.term].label) + ' × ' + st.qty + ' 台）</span><strong>' + money(list) + '</strong></div>' +
+        '<div><span>渠道成本（进货 ' + fmtPct(st.purchase, 0) + '）</span><strong>' + money(cost) + '</strong></div>' +
+      '</div>' +
+      '<p class="help mt-2">价格来自报价知识库：' + esc(st.region.name) + ' / ' + esc(st.region.zone || '—') + ' / 快照 ' + esc(st.data.capturedAt) + '。带入后可在报价单里改成交折扣。</p>';
+  }
+  function openCvmPicker() {
+    var st = cvmPickState();
+    if (!st) { toast('报价知识库还没有加载机型价，请刷新页面', 'err'); return; }
+    var opt = function (v, label, cur) { return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>'; };
+    var regionOpts = st.data.regions.map(function (r) { return opt(r.name, r.name + '（' + ((r.rows || []).length) + '）', st.region.name); }).join('');
+    var famOpts = st.fams.map(function (f) { return opt(f, f, st.family); }).join('');
+    var specOpts = st.specs.map(function (r) { return opt(r[1], r[1] + ' · ' + r[2], st.spec ? st.spec[1] : ''); }).join('');
+    var termOpts = Object.keys(CVM_TERMS).map(function (k) { return opt(k, CVM_TERMS[k].label, st.term); }).join('');
+    openModal({
+      title: '从腾讯云机型价目选型',
+      sub: '不同地域、机型和核数的官方价不同；选完带出标价与渠道成本',
+      size: 'wide',
+      body: '<div class="form-grid">' +
+          '<div class="field"><label for="pickRegion">地域</label><select class="select" id="pickRegion">' + regionOpts + '</select></div>' +
+          '<div class="field"><label for="pickFamily">机型系列</label><select class="select" id="pickFamily">' + famOpts + '</select></div>' +
+          '<div class="field"><label for="pickSpec">规格（核 / 内存）</label><select class="select" id="pickSpec">' + specOpts + '</select></div>' +
+          '<div class="field"><label for="pickTerm">计费周期</label><select class="select" id="pickTerm">' + termOpts + '</select></div>' +
+          '<div class="field"><label for="pickQty">数量（台）</label><input class="input num" id="pickQty" type="number" min="1" step="1" value="' + st.qty + '"></div>' +
+          '<div class="field"><label for="pickPurchase">渠道进货折扣</label><div class="input-affix"><input class="input num" id="pickPurchase" type="number" min="10" max="150" step="0.5" value="' + Math.round(st.purchase * 1000) / 10 + '"><span class="affix">%</span></div><span class="help">按官方价折算厂商成本，可按实际渠道折扣改</span></div>' +
+        '</div>' +
+        '<div id="cvmPickPreview">' + cvmPickPreviewHTML(st) + '</div>',
+      footer: '<button class="btn btn-ghost" type="button" data-action="close-modal">取消</button>' +
+        '<button class="btn btn-primary" type="button" data-action="apply-cvm-pick">' + icon('check') + '带入报价</button>'
+    });
+  }
+
+
+  document.addEventListener('change', function (e) {
+    if (!e.target || !e.target.id) return;
+    var st = CD.ui.cvmPick;
+    if (e.target.id === 'pickRegion') { st.region = e.target.value; st.family = ''; st.spec = ''; openCvmPicker(); }
+    else if (e.target.id === 'pickFamily') { st.family = e.target.value; st.spec = ''; openCvmPicker(); }
+    else if (e.target.id === 'pickSpec') { st.spec = e.target.value; openCvmPicker(); }
+    else if (e.target.id === 'pickTerm') { st.term = e.target.value; openCvmPicker(); }
+  });
+
+  document.addEventListener('input', function (e) {
+    if (!e.target || !e.target.id) return;
+    var st = CD.ui.cvmPick;
+    if (!st) return;
+    if (e.target.id === 'pickQty') { st.qty = Math.max(1, Math.round(num(e.target.value) || 1)); var box = document.getElementById('cvmPickPreview'); if (box) box.innerHTML = cvmPickPreviewHTML(cvmPickState()); }
+    else if (e.target.id === 'pickPurchase') { st.purchase = clamp(num(e.target.value) / 100, 0.1, 1.5); var box2 = document.getElementById('cvmPickPreview'); if (box2) box2.innerHTML = cvmPickPreviewHTML(cvmPickState()); }
+  });
 
   function quoteResultHTML(d) {
     var r = E.calcQuote(d);
@@ -650,6 +747,8 @@
             '<div class="field"><label for="fProduct">产品 / 资源包<span class="req">*</span></label><input class="input" id="fProduct" value="' + esc(d.product) + '" data-q="product"></div>' +
             '<div class="field"><label for="fSeats">坐席 / 数量</label><input class="input num" id="fSeats" type="number" min="0" step="1" value="' + (d.seats || 0) + '" data-q="seats"></div>' +
           '</div>' +
+          '<div class="row wrap mt-3"><button class="btn btn-outline btn-sm" type="button" data-action="open-cvm-picker">' + icon('calc') + '从腾讯云机型价选</button><span class="help">按地域 / 机型 / 核数带出官方价与渠道成本</span></div>' +
+          (d.kbRef ? '<div class="callout kb-ref mt-3">' + icon('file') + '<div><b>官方价已带入</b> · ' + esc(d.kbRef.spec) + ' · ' + esc(d.kbRef.cpu) + ' · ' + esc(d.kbRef.region) + ' / ' + esc(d.kbRef.term) + ' ' + fmtMoney(d.kbRef.unit, 2) + ' × ' + d.kbRef.qty + ' 台 · 渠道进货 ' + fmtPct(d.kbRef.purchase, 0) + '<br><span class="tiny muted">快照 ' + esc(d.kbRef.capturedAt) + '；不同机型 / 地域价格不同，可在本单改成交折扣。</span></div></div>' : '') +
         '</div>' +
         '<div class="form-section">' +
           '<div class="section-title"><span class="idx">2</span>价格与成本<span class="hint">都用含税金额</span></div>' +
@@ -691,6 +790,27 @@
     syncQuoteControls(d);
     var panel = $('#quoteResultPanel');
     if (panel) panel.innerHTML = quoteResultHTML(d);
+  };
+
+  CD.actions['open-cvm-picker'] = openCvmPicker;
+
+  CD.actions['apply-cvm-pick'] = function () {
+    var st = cvmPickState();
+    var d = getDraft();
+    if (!st || !st.spec) { toast('没有可用的机型规格', 'err'); return; }
+    var unit = cvmTermPrice(st.spec, st.term);
+    var list = Math.round(unit * st.qty);
+    if (!(list > 0)) { toast('该机型这个周期没有价格', 'err'); return; }
+    d.product = '腾讯云 CVM ' + st.spec[1] + ' · ' + st.spec[2] + ' · ' + st.region.name + ' · ' + CVM_TERMS[st.term].label + ' · ' + st.qty + ' 台';
+    d.seats = st.qty;
+    d.listAmount = list;
+    d.unitCost = Math.round(list * st.purchase);
+    d.deliveryCost = 0;
+    d.discount = 1;
+    d.kbRef = { spec: st.spec[1], cpu: st.spec[2], region: st.region.name, zone: st.region.zone || '', term: CVM_TERMS[st.term].label, unit: unit, qty: st.qty, purchase: st.purchase, capturedAt: st.data.capturedAt };
+    closeModal();
+    refresh();
+    toast('已带入 ' + st.spec[1] + ' 官方价 · ' + fmtMoney(list));
   };
 
   CD.actions['reset-draft'] = function () {
