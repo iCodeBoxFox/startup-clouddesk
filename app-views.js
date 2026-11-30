@@ -643,13 +643,11 @@
     error: '', fetchedAt: '', matchedCount: 0, industryCount: 0, picked: null, _display: []
   };
   CD.topics = topicState;
-  var SAMPLE_TOPICS = [
-    { title: '续费季报价：先算清底价，再谈折扣', source: '内置示例', reason: '示例', description: '用目标净利率反推最低成交价，讲清标价、返佣、账期和预付怎么一起算。' },
-    { title: '客户拿竞品报价压价，三档报价怎么让', source: '内置示例', reason: '示例', description: '标准 / 推荐 / 底线三档怎么排，让到哪一档必须走 G1 审批。' },
-    { title: '账期从 30 天拉到 90 天，净收入少了多少', source: '内置示例', reason: '示例', description: '把资金占用换算成钱，解释为什么账期越长底价越高。' },
-    { title: '销售离职，客户台账和报价口径怎么交接', source: '内置示例', reason: '示例', description: '价格快照、审批留痕、续费提醒，三样东西让客户不跟着人走。' },
-    { title: 'WorkBuddy 企业版续费，增购坐席怎么算净收入', source: '内置示例', reason: '示例', description: '续费 + 增购同时发生，按坐席和返佣拆一遍净收入。' }
-  ];
+  function topicPoolFallback() {
+    return Store.poolActive().slice(0, 5).map(function (x) {
+      return { id: x.id, title: x.title, source: '选题池', reason: '选题池', description: x.hook || '', fingerprint: x.fingerprint };
+    });
+  }
 
   function fmtFeedDate(s) {
     if (!s) return '';
@@ -664,13 +662,13 @@
     if (topicState.loading) {
       return '<div class="topic-empty">' + icon('refresh') + '<span>正在抓取 IT之家 / 钛媒体 / Hacker News…</span></div>';
     }
-    var display = topicState.items.length ? topicState.items : SAMPLE_TOPICS;
+    var display = topicState.items.length ? topicState.items : topicPoolFallback();
     topicState._display = display;
     var out = '';
     if (topicState.error) {
-      out += '<div class="risk-box risk-warn" style="margin-bottom:10px">' + icon('alert') + '<div><b>实时抓取失败：</b>' + esc(topicState.error) + '。下面先用内置示例选题顶上。</div></div>';
+      out += '<div class="risk-box risk-warn" style="margin-bottom:10px">' + icon('alert') + '<div><b>实时抓取失败：</b>' + esc(topicState.error) + '。下面先用选题池里的题目顶上（不是当天新闻）。</div></div>';
     } else if (!topicState.items.length) {
-      out += '<div class="callout" style="margin-bottom:10px">' + icon('alert') + '<div>' + (CD.bridge.online() ? '还没有抓取。输入关键词，点「抓取选题」。' : '本机服务未连接，下面是内置示例选题（不是实时抓取）；<a href="#/settings">启动 bridge 后可抓取当天新闻</a>。') + '</div></div>';
+      out += '<div class="callout" style="margin-bottom:10px">' + icon('alert') + '<div>' + (CD.bridge.online() ? '还没有抓取。输入关键词，点「抓取选题」。' : (/\.github\.io$/.test(location.hostname) ? 'GitHub Pages 是 https 页面，浏览器会拦截 http 能力服务；下面是选题池里的题目（不是当天新闻）。实时抓取请用服务器版 <a href="http://101.200.189.184/clouddesk/" target="_blank" rel="noopener">http://101.200.189.184/clouddesk/</a>。' : '能力服务未连接，下面是选题池里的题目（不是当天新闻）；<a href="#/settings">启动能力服务</a> 后可抓取当天新闻。')) + '</div></div>';
     } else {
       var note = '抓取于 ' + fmtFeedDate(topicState.fetchedAt) + ' · 关键词命中 ' + topicState.matchedCount + ' 条';
       if (!topicState.matchedCount) note += ' · 没有完全匹配，以下为行业相关选题';
@@ -683,7 +681,7 @@
         '<div class="topic-meta"><span class="tag ' + cls + '">' + esc(t.reason || '示例') + '</span><span>' + esc(t.source || '') + '</span>' + (t.pubDate ? '<span>· ' + esc(fmtFeedDate(t.pubDate)) + '</span>' : '') + '</div>' +
         '<div class="topic-title">' + title + '</div>' +
         (t.description ? '<div class="topic-desc">' + esc(t.description) + '</div>' : '') +
-        '</div><button class="btn btn-outline btn-sm" type="button" data-action="use-topic" data-i="' + i + '">用这个选题</button></div>';
+        '</div><div class="row" style="gap:6px"><button class="btn btn-ghost btn-sm" type="button" data-action="topic-to-pool" data-i="' + i + '">入池</button><button class="btn btn-outline btn-sm" type="button" data-action="use-topic" data-i="' + i + '">用这个选题</button></div></div>';
     }).join('') + '</div>';
     return out;
   }
@@ -707,7 +705,7 @@
           return '<button class="chip" type="button" data-action="suggest-topic" data-q="' + esc(q) + '">' + esc(q) + '</button>';
         }).join('') + '</div>' +
         '<div class="mt-3">' + renderTopicList() + '</div>' +
-        '<p class="help mt-2">来源：IT之家 RSS、钛媒体 RSS、Hacker News Algolia（经本机服务抓取，不经过第三方代理）。抓取只取标题、来源与摘要，正文由你或模型重新写。</p>' +
+        '<p class="help mt-2">来源：IT之家 RSS、钛媒体 RSS、Hacker News Algolia（经能力服务抓取，不经过第三方代理）。抓取只取标题、来源与摘要，正文由你或模型重新写。</p>' +
       '</div></div>';
   }
 
@@ -787,7 +785,56 @@
     return '<div class="card mt-4" id="contentPlan"><div class="card-head"><div><h3>每日发布计划</h3><div class="sub">未来 7 天每天发什么主题、发到哪个平台；点「生成这条」直接带进下面的生成器，发布后台账自动回写状态。</div></div>' +
       '<span class="tag tag-strong">' + (todayRow ? '今天 · ' + esc(todayP ? todayP.name : '') + ' · ' + (PLAN_STATUS_META[Store.planStatus(todayRow)] || PLAN_STATUS_META.planned)[0] : '') + '</span></div>' +
       '<div class="card-body"><div class="plan-list">' + list + '</div>' +
-      '<p class="help mt-2">平台按日期在 B站 / 抖音 / 小红书 / 视频号 之间轮换，主题来自内置选题池；已生成 ' + generated + ' 天 · 已发布 ' + done + ' 天。「换一个」换主题，生成后状态变「已生成」，发布并确认后台账标记「已发布」。</p></div></div>';
+      '<p class="help mt-2">平台按日期在 B站 / 抖音 / 小红书 / 视频号 之间轮换，主题来自选题池（底池 + Skill 扩张）；已生成 ' + generated + ' 天 · 已发布 ' + done + ' 天。「换一个」换主题，生成后状态变「已生成」，发布并确认后台账标记「已发布」。</p></div></div>';
+  }
+
+  var poolFilter = 'all';
+  var POOL_STATUS_META = {
+    active: ['启用', 'tag-ok'],
+    candidate: ['候选', 'tag-warn'],
+    used: ['已用', 'tag'],
+    disabled: ['停用', 'tag']
+  };
+  var POOL_PAINS = ['全部', '云账单虚高', 'AI买了没人用', '合同审得慢', '客服接不住', '数据不敢上云', '续费被涨价'];
+
+  function renderTopicPool() {
+    var stats = Store.poolStats();
+    var pool = Store.ensureTopicPool();
+    var filtered = pool.filter(function (x) { return poolFilter === 'all' || x.pain === poolFilter; });
+    var rank = { candidate: 0, active: 1, used: 2, disabled: 3 };
+    var sorted = filtered.slice().sort(function (a, b) { return (rank[a.status] || 9) - (rank[b.status] || 9); });
+    var shown = sorted.slice(0, 8);
+    var rows = shown.map(function (x) {
+      var meta = POOL_STATUS_META[x.status] || POOL_STATUS_META.active;
+      var canPlan = x.status === 'active' || x.status === 'candidate';
+      return '<div class="pool-row">' +
+        '<div class="pool-main"><strong>' + esc(x.title) + '</strong><div class="pool-meta">' + esc(x.audience) + ' · ' + esc(x.pain) + ' · ' + esc(x.type) + ' · 来源 ' + esc(x.source || '选题池') + '</div></div>' +
+        '<span class="tag ' + meta[1] + '">' + meta[0] + '</span>' +
+        '<button class="btn btn-outline btn-sm" type="button" data-action="pool-to-plan" data-pool="' + esc(x.id) + '"' + (canPlan ? '' : ' disabled') + '>' + icon('arrow') + '排进计划</button>' +
+        '</div>';
+    }).join('');
+    var chips = POOL_PAINS.map(function (p) {
+      var k = p === '全部' ? 'all' : p;
+      return '<button class="chip' + (poolFilter === k ? ' is-active' : '') + '" type="button" data-action="pool-filter" data-pain="' + esc(k) + '">' + esc(p) + '</button>';
+    }).join('');
+    var sources = Object.keys(stats.sources).map(function (k) { return k + ' ' + stats.sources[k]; }).join(' / ') || '空';
+    return '<div class="card mt-4" id="topicPool"><div class="card-head"><div><h3>选题池</h3><div class="sub">底池来自 content-topics.csv（216 条），last30days 扩张的候选先标「候选」，启用后进每日计划。</div></div>' +
+      '<span class="tag tag-strong">' + stats.total + ' 条</span></div>' +
+      '<div class="card-body">' +
+        '<div class="pool-stats">' +
+          '<div><span>启用</span><strong>' + stats.active + '</strong></div>' +
+          '<div><span>候选</span><strong>' + stats.candidate + '</strong></div>' +
+          '<div><span>已用</span><strong>' + stats.used + '</strong></div>' +
+          '<div><span>来源</span><strong style="font-size:12px">' + esc(sources) + '</strong></div>' +
+        '</div>' +
+        '<div class="chips mt-2">' + chips + '</div>' +
+        '<div class="pool-list mt-2">' + rows + (shown.length ? '' : '<div class="topic-empty">这个分类还没有选题</div>') + '</div>' +
+        '<div class="row mt-3 wrap" style="gap:8px">' +
+          (CD.bridge.online() ? '<button class="btn btn-ghost btn-sm" type="button" data-action="pool-sync">' + icon('refresh') + '同步线上池</button>' : '') +
+          '<span class="help">选好题去「每日发布计划」点「生成这条」；抓取到的当天选题点「入池」会进候选。</span>' +
+        '</div>' +
+        '<p class="help mt-2">Skill 扩张：在会话里说「用 last30days 扩张 CloudDesk 选题池」，Skill 会把真实讨论转成候选写进池（也可跑 <code>node tools/import-topics.mjs</code> 导入）。候选确认后再启用，避免把噪音排进计划。</p>' +
+      '</div></div>';
   }
 
   function renderContent() {
@@ -813,7 +860,7 @@
         (contentPack.master && contentPack.master.length ? '<details class="master-box"><summary>母版 10 段（选题到发布检查）</summary><div class="master-grid">' +
           contentPack.master.map(function (m) { return '<div><span>' + esc(m.k) + '</span><strong>' + esc(m.v) + '</strong></div>'; }).join('') +
         '</div></details>' : '') +
-        (!online ? '<div class="risk-box risk-warn" style="margin-bottom:12px">' + icon('alert') + '<div>本机服务未连接：点发布会记一条模拟台账，不会真正发到平台。<a href="#/settings">去连接</a></div></div>' : (!canPublish ? '<div class="risk-box risk-warn" style="margin-bottom:12px">' + icon('alert') + '<div>当前连接的服务没有找到 Chrome：抓取与大模型可用，真实发布需在本机启动 bridge 并登录平台。<a href="#/settings">去设置</a></div></div>' : '')) +
+        (!online ? '<div class="risk-box risk-warn" style="margin-bottom:12px">' + icon('alert') + '<div>能力服务未连接：点发布会记一条模拟台账，不会真正发到平台。<a href="#/settings">去连接</a></div></div>' : (!canPublish ? '<div class="risk-box risk-warn" style="margin-bottom:12px">' + icon('alert') + '<div>当前连接的服务没有找到 Chrome：抓取与大模型可用，真实发布需在启动能力服务 并登录平台。<a href="#/settings">去设置</a></div></div>' : '')) +
         '<div class="platform-grid">' +
           contentPack.variants.map(function (v) {
             var p = Seed.platforms[v.key];
@@ -829,18 +876,19 @@
                 '<div class="visual-tip">' + icon('spark') + '<span><b>配图建议：</b>' + esc(v.visual || '按平台比例出一张报价表截图，突出底价数字。') + '</span></div>' +
                 '<div class="tags">' + v.tags.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' +
               '</div>' +
-              '<div class="platform-foot"><span class="ok">' + esc(stateLabel) + '</span><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-action="copy-content" data-platform="' + v.key + '">' + icon('copy') + '复制</button><button class="btn btn-primary btn-sm" type="button" data-action="publish-content" data-platform="' + v.key + '"' + ((entry || (online && !canPublish)) ? ' disabled' : '') + '>' + icon('send') + (entry ? '已记录' : (canPublish ? '真实发布' : (online ? '发布需本机 Chrome' : '模拟发布'))) + '</button></div></div>' +
+              '<div class="platform-foot"><span class="ok">' + esc(stateLabel) + '</span><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-action="copy-content" data-platform="' + v.key + '">' + icon('copy') + '复制</button><button class="btn btn-primary btn-sm" type="button" data-action="publish-content" data-platform="' + v.key + '"' + ((entry || (online && !canPublish)) ? ' disabled' : '') + '>' + icon('send') + (entry ? '已记录' : (canPublish ? '真实发布' : (online ? '发布需服务端 Chrome' : '模拟发布'))) + '</button></div></div>' +
             '</div>';
           }).join('') +
         '</div>' +
-        '<p class="help mt-3">真实发布由本机服务打开 Chrome 发布页并自动填入标题与正文，最后一步需要在浏览器里确认；抖音、视频号要先选择视频。每次发布会留一条台账，待确认的记录可以手动标记已发布。</p>' +
+        '<p class="help mt-3">真实发布由能力服务打开 Chrome 发布页并自动填入标题与正文，最后一步需要在浏览器里确认；抖音、视频号要先选择视频。每次发布会留一条台账，待确认的记录可以手动标记已发布。</p>' +
         '</div></div>';
     } else {
       packHTML = '<div class="card mt-4"><div class="content-empty">' + icon('send') + '<div>还没有内容包。先从上面挑一个选题，或自己填，30 秒生成四平台版本。</div></div></div>';
     }
 
-    return '<div class="page-head"><div><h2>每日内容计划与发布</h2><p class="sub">每天发什么主题、发到 B站 / 抖音 / 小红书 / 视频号哪个平台：先看 7 天计划，再一键生成母版与四平台版本，最后进发布台账。</p></div><div class="page-actions"><span class="tag">已发布 ' + published + ' · 待确认 ' + assisted + ' · 异常 ' + failed + '</span></div></div>' +
+    return '<div class="page-head"><div><h2>每日内容计划与发布</h2><p class="sub">每天发什么主题、发到 B站 / 抖音 / 小红书 / 视频号哪个平台：计划从选题池取题，一键生成母版与四平台版本，最后进发布台账。</p></div><div class="page-actions"><span class="tag">已发布 ' + published + ' · 待确认 ' + assisted + ' · 异常 ' + failed + '</span></div></div>' +
       renderContentPlan() +
+      renderTopicPool() +
       renderTopicRadar() +
       '<div class="card mt-4" id="contentForm"><div class="card-head"><div><h3>生成内容包</h3><div class="sub">选题 → 母版 10 段 → 四平台改写；当前：' + (aiReady ? 'AI · ' + esc(model) : '模板') + '</div></div>' + genBadge + '</div>' +
         '<div class="card-body"><div class="form-grid">' +
@@ -850,7 +898,7 @@
           '<div class="field"><label for="cTone">语气</label><select class="select" id="cTone" data-c="tone"><option' + (contentInput.tone === '实战复盘' ? ' selected' : '') + '>实战复盘</option><option' + (contentInput.tone === '避坑清单' ? ' selected' : '') + '>避坑清单</option><option' + (contentInput.tone === '案例拆解' ? ' selected' : '') + '>案例拆解</option></select></div>' +
           '<div class="field span-2"><label for="cPoints">三个支点（一行一个）</label><textarea class="textarea" id="cPoints" data-c="points" placeholder="一行一个卖点">' + esc(contentInput.points) + '</textarea><span class="help">会分别落进四个平台的正文结构，不会写空话。</span></div>' +
         '</div>' +
-        '<div class="row mt-3 generator-actions"><button class="btn btn-primary" type="button" data-action="generate-content"' + (contentBusy ? ' disabled' : '') + '>' + icon('spark') + (contentBusy ? '生成中…' : (aiReady ? 'AI 生成内容包' : '生成四平台内容')) + '</button><span class="help">' + (aiReady ? '由本机服务调用 ' + esc(model) + '，密钥不进网页' : (online ? '未配置模型，用内置模板 · ' : '本机服务未连接，用内置模板 · ') + '<a href="#/settings">设置</a>') + '</span></div>' +
+        '<div class="row mt-3 generator-actions"><button class="btn btn-primary" type="button" data-action="generate-content"' + (contentBusy ? ' disabled' : '') + '>' + icon('spark') + (contentBusy ? '生成中…' : (aiReady ? 'AI 生成内容包' : '生成四平台内容')) + '</button><span class="help">' + (aiReady ? '由能力服务调用 ' + esc(model) + '，密钥不进网页' : (online ? '未配置模型，用内置模板 · ' : '能力服务未连接，用内置模板 · ') + '<a href="#/settings">设置</a>') + '</span></div>' +
         '</div></div>' +
       packHTML +
       '<div class="card mt-4"><div class="card-head"><div><h3>发布台账</h3><div class="sub">真实发布、待确认、模拟与失败分开记，同一选题同日同平台只发一次</div></div></div>' +
@@ -887,7 +935,7 @@
     refresh();
     try {
       var info = await CD.bridge.check(true);
-      if (!info) throw new Error('本机服务未连接：先运行 node bridge/server.mjs');
+      if (!info) throw new Error('能力服务未连接：先运行 node bridge/server.mjs');
       var data = await CD.bridge.call('/topics?q=' + encodeURIComponent(q) + '&limit=10&source=' + encodeURIComponent(src), { timeout: 45000 });
       topicState.items = data.items || [];
       topicState.fetchedAt = data.fetchedAt || '';
@@ -975,11 +1023,11 @@
         });
       }
       var pack = buildPack(contentInput);
-      finish(pack, info ? '模型未配置，已用模板生成' : '本机服务未连接，已用模板生成', 'warn');
+      finish(pack, info ? '模型未配置，已用模板生成' : '能力服务未连接，已用模板生成', 'warn');
     }).catch(function (err) {
       var pack = buildPack(contentInput);
       pack.llmError = err.message;
-      finish(pack, '本机服务连接失败，已回退模板：' + err.message, 'warn');
+      finish(pack, '能力服务连接失败，已回退模板：' + err.message, 'warn');
     });
   }
 
@@ -1008,6 +1056,59 @@
     toast('已换成：' + row.topic);
   };
 
+  CD.actions['pool-filter'] = function (el) {
+    poolFilter = el.getAttribute('data-pain') || 'all';
+    refresh();
+  };
+
+  CD.actions['pool-to-plan'] = function (el) {
+    var item = Store.ensureTopicPool().find(function (x) { return x.id === el.getAttribute('data-pool'); });
+    if (!item) return;
+    var rows = Store.ensureContentPlan(7);
+    var row = rows.filter(function (r) { return !r.generatedAt; })[0] || rows[0];
+    row.topic = item.title;
+    row.points = (item.points || []).slice(0, 3);
+    row.tone = item.tone || '实战复盘';
+    row.audience = item.audience || row.audience;
+    row.poolId = item.id;
+    row.fingerprint = item.fingerprint;
+    row.source = item.source || '选题池';
+    row.packId = '';
+    row.generatedAt = '';
+    Store.save();
+    refresh();
+    toast('已排进 ' + row.date + '：' + item.title);
+  };
+
+  CD.actions['topic-to-pool'] = function (el) {
+    var i = Number(el.getAttribute('data-i'));
+    var t = (topicState._display || [])[i];
+    if (!t) return;
+    var res = Store.addPoolItems([{
+      title: t.title,
+      hook: t.description || '',
+      audience: '云代理商',
+      pain: '行业信号',
+      type: '问答',
+      fingerprint: t.fingerprint || ('抓取-' + (t.id || t.title.slice(0, 24))),
+      source: '抓取·' + (t.source || '实时'),
+      points: [t.title, '结合当天新闻给判断', '落到报价 / 续费动作']
+    }], '抓取·' + (t.source || '实时'));
+    refresh();
+    toast(res.added ? '已加入选题池候选：' + t.title : '这条已经在选题池里');
+  };
+
+  CD.actions['pool-sync'] = async function () {
+    try {
+      var data = await CD.bridge.call('/topics/pool?limit=500', { timeout: 20000 });
+      var res = Store.syncPool(data.items || []);
+      refresh();
+      toast('线上池已同步：新增 ' + res.added + ' 条，共 ' + res.total + ' 条');
+    } catch (e) {
+      toast('同步失败：' + (e.message || '能力服务不可用'), 'err');
+    }
+  };
+
   CD.actions['copy-content'] = function (el) {
     if (!contentPack) return;
     var key = el.getAttribute('data-platform');
@@ -1034,8 +1135,8 @@
   function showLoginModal(platform) {
     var p = Seed.platforms[platform];
     if (!p) return;
-    if (!CD.bridge.online()) { toast('本机/线上服务未连接', 'err'); return; }
-    if (!CD.bridge.canPublish()) { toast('当前服务没有 Chrome，无法登录平台；请在本机启动 bridge', 'err'); return; }
+    if (!CD.bridge.online()) { toast('能力服务未连接', 'err'); return; }
+    if (!CD.bridge.canPublish()) { toast('当前服务没有 Chrome，无法登录平台；请先启动能力服务', 'err'); return; }
     openModal({
       title: '登录 ' + p.name + ' · 服务端 Chrome',
       sub: '扫码一次，登录态保存在服务器；后续点「真实发布」可一键填入/发送',
@@ -1066,7 +1167,7 @@
         '<div><span>剪贴板</span><strong>' + (res.copied ? '已复制完整文案' : '未复制') + '</strong></div>' +
         '<div><span>发件箱</span><strong class="mono" style="font-size:12px">' + esc(res.outbox || '—') + '</strong></div>' +
       '</div>' +
-      (res.needsMedia ? '<p class="help mt-2">这个平台需要视频：先在打开的上传页选择视频，再粘贴标题和正文。</p>' : res.autoPublish ? '<p class="help mt-2">已尝试自动点击发布；请回到浏览器确认平台是否接受，没反应就手动点。确认后回来点「标记已发布」。</p>' : '<p class="help mt-2">浏览器已经打开平台发布页；确认内容后点平台的「发布」按钮。发布完成后回来点「标记已发布」。</p>') +
+      (res.needsMedia ? '<p class="help mt-2">这个平台需要视频：先在打开的上传页选择视频，再粘贴标题和正文。</p>' : (res.autoPublish && res.verified && res.verified.clicked) ? '<p class="help mt-2">已点击发布；请回平台确认是否接受，没反应就手动点。确认后回来点「标记已发布」。</p>' : '<p class="help mt-2">浏览器已经打开平台发布页；先扫码登录或补齐内容，再点平台的「发布」按钮。发布完成后回来点「标记已发布」。</p>') +
       (res.url ? '<p class="help">发布页：<a href="' + esc(res.url) + '" target="_blank" rel="noopener">' + esc(res.url) + '</a></p>' : '');
     var footer = '<button class="btn btn-ghost" type="button" data-action="close-modal">关闭</button>' +
       '<button class="btn btn-outline" type="button" data-action="copy-content" data-platform="' + v.key + '">' + icon('copy') + '复制文案</button>';
@@ -1114,16 +1215,16 @@
     if (existing) { toast('这个选题今天已经有发布记录，台账已去重', 'err'); return; }
     var p = Seed.platforms[key];
     if (CD.bridge.online() && !CD.bridge.canPublish()) {
-      toast('当前连接的服务没有 Chrome，真实发布请在本机启动 bridge；线上仍可抓取和生成', 'err');
+      toast('当前连接的服务没有 Chrome，真实发布请先启动能力服务；线上仍可抓取和生成', 'err');
       return;
     }
     if (!CD.bridge.online()) {
       var res = Store.publishContent({
         platform: key, topic: contentPack.topic, title: v.title, dedupeKey: v.dedupeKey,
-        status: 'published', mode: 'simulated', note: '本机服务未连接，模拟记账，未真正发布'
+        status: 'published', mode: 'simulated', note: '能力服务未连接，模拟记账，未真正发布'
       });
       refresh();
-      if (res.ok) toast('本机服务未连接，已记模拟发布（不会真正上线）· ' + p.name, 'warn');
+      if (res.ok) toast('能力服务未连接，已记模拟发布（不会真正上线）· ' + p.name, 'warn');
       return;
     }
     publishViaBridge(key, v, el);
@@ -1347,7 +1448,7 @@
   function bridgeDetailHTML() {
     var b = CD.bridge;
     if (!b.online()) {
-      return '<div class="callout">' + icon('alert') + '<div><b>本机服务未连接。</b>报价、续费、台账不受影响；选题抓取、大模型生成、真实发布需要先运行 <code>node bridge/server.mjs</code>。' +
+      return '<div class="callout">' + icon('alert') + '<div><b>能力服务未连接。</b>报价、续费、台账不受影响；选题抓取、大模型生成、真实发布需要能力服务在线。' +
         (b.error ? '<br><span class="tiny muted">最近一次错误：' + esc(b.error) + '</span>' : '') + '</div></div>';
     }
     var info = b.info || {};
@@ -1359,7 +1460,7 @@
       '<div><span>发布模式</span><strong>' + ((CD.bridge.config().auto || pub.auto) ? '自动点击发布（有风险）' : '浏览器辅助（最后一步人工确认）') + '</strong></div>' +
       '<div><span>选题源</span><strong>' + esc((info.topics && info.topics.sources || []).join(' / ')) + '</strong></div>' +
       '</div>' +
-      '<p class="help mt-2">真实发布会打开一个独立的 Chrome 配置目录（~/.clouddesk/chrome-profile），第一次需要登录平台账号；抖音、视频号要先选视频。每次发布都会在 ~/.clouddesk/outbox 留一份文案。</p>' +
+      '<p class="help mt-2">发布服务会打开一个独立的 Chrome 配置目录（~/.clouddesk/chrome-profile），第一次需要登录平台账号；需要图片/视频的平台要先补齐素材。每次发布都会在 ~/.clouddesk/outbox 留一份文案。</p>' +
       '<div class="row wrap mt-2"><span class="small" style="color:var(--muted)">登录平台：</span>' +
         [['xhs', '小红书'], ['bilibili', 'B站'], ['douyin', '抖音'], ['channels', '视频号']].map(function (p) {
           return '<button class="btn btn-outline btn-sm" type="button" data-action="platform-login" data-platform="' + p[0] + '">' + p[1] + '</button>';
@@ -1401,31 +1502,32 @@
       '</div>' +
       '<div class="grid-2 mt-4">' +
         '<div class="card"><div class="card-head"><div><h3>四平台字段上限</h3><div class="sub">生成内容时按这些上限自动改写</div></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>平台</th><th class="num">标题</th><th class="num">正文</th><th class="num">标签</th></tr></thead><tbody>' + limits + '</tbody></table></div></div>' +
-        '<div class="card"><div class="card-head"><div><h3>数据与演示</h3><div class="sub">全部数据只存在这台机器的浏览器里</div></div></div><div class="card-body">' +
-          '<div class="callout" style="margin-bottom:12px">' + icon('shield') + '<div>没有后端、没有登录、不上传客户资料。导出 JSON 可以备份或换机导入。</div></div>' +
+        '<div class="card"><div class="card-head"><div><h3>数据与演示</h3><div class="sub">报价、客户、线索台账存在浏览器；能力服务在服务器</div></div></div><div class="card-body">' +
+          '<div class="callout" style="margin-bottom:12px">' + icon('shield') + '<div>台账数据存浏览器 localStorage，不上传到能力服务；只有生成内容会发给模型接口。导出 JSON 可以备份或换机导入。</div></div>' +
           '<div class="row wrap"><button class="btn btn-outline" type="button" data-action="export-data">' + icon('download') + '导出 JSON</button>' +
           '<button class="btn btn-outline" type="button" data-action="import-data">' + icon('file') + '导入 JSON</button>' +
           '<button class="btn btn-danger-soft" type="button" data-action="reset-modal">' + icon('refresh') + '重置演示数据</button></div>' +
-          '<p class="help mt-3">重置会清空本机修改，恢复成初始演示数据。正式使用前先导出备份。</p>' +
+          '<p class="help mt-3">重置会清空浏览器里的修改，恢复成初始演示数据。正式使用前先导出备份。</p>' +
           '<p class="help mt-2">想看主流程通不通？<a href="selftest.html" target="_blank" rel="noopener">打开端到端自测（21 个检查点）→</a></p>' +
         '</div></div>' +
       '</div>' +
-      '<div class="card mt-4"><div class="card-head"><div><h3>本机能力服务</h3><div class="sub">选题抓取、大模型生成、真实平台发布都由本机服务执行；密钥不进网页</div></div>' + bridgeStatusPill() + '</div>' +
+      '<div class="card mt-4"><div class="card-head"><div><h3>能力服务（线上）</h3><div class="sub">选题抓取、大模型生成、平台登录与发布都由服务器执行；密钥存服务端 SQLite</div></div>' + bridgeStatusPill() + '</div>' +
         '<div class="card-body">' +
           '<div class="grid-2-even" style="margin-bottom:14px">' +
             '<div>' +
               '<div class="form-grid">' +
-                '<div class="field span-2"><label for="bridgeUrl">服务地址</label><input class="input" id="bridgeUrl" value="' + esc(CD.bridge.config().url) + '" placeholder="http://127.0.0.1:4318"></div>' +
-                '<div class="field span-2"><label for="bridgeToken">访问令牌（可选）</label><input class="input" id="bridgeToken" value="' + esc(CD.bridge.config().token) + '" placeholder="设置了 BRIDGE_TOKEN 时填写"><span class="help">服务默认只监听本机 127.0.0.1，不对外网开放。</span></div>' +
-                '<label class="check span-2"><input type="checkbox" id="bridgeAuto"' + (CD.bridge.config().auto ? ' checked' : '') + '><span>自动点击平台发布按钮（有风险，默认关闭；失败时仍会打开发布页并复制文案）</span></label>' +
+                '<div class="field span-2"><label for="bridgeUrl">服务地址</label><input class="input" id="bridgeUrl" value="' + esc(CD.bridge.config().url) + '" placeholder="http://101.200.189.184/clouddesk-api"></div>' +
+                '<div class="field span-2"><label for="bridgeToken">访问令牌（线上建议设置）</label><input class="input" id="bridgeToken" value="' + esc(CD.bridge.config().token) + '" placeholder="服务端设置了 BRIDGE_TOKEN 时填写"><span class="help">线上服务已配置 CORS 白名单；令牌只由浏览器发送，不写进页面源码。</span></div>' +
+                '<label class="check span-2"><input type="checkbox" id="bridgeAuto"' + (CD.bridge.config().auto ? ' checked' : '') + '><span>自动点击平台发布按钮（线上默认开启；关闭后只打开页面、填入内容，不点发送）</span></label>' +
               '</div>' +
               '<div class="row wrap mt-3"><button class="btn btn-primary" type="button" data-action="save-bridge">' + icon('check') + '保存并检测</button>' +
               '<button class="btn btn-outline" type="button" data-action="test-bridge">' + icon('refresh') + '测试连接</button>' +
-              '<a class="btn btn-ghost" href="bridge/README.md" target="_blank" rel="noopener">启动说明</a></div>' +
+              '<a class="btn btn-ghost" href="bridge/README.md" target="_blank" rel="noopener">部署说明</a></div>' +
             '</div>' +
-            '<div class="callout" style="align-items:flex-start">' + icon('terminal') + '<div><b>启动本机服务</b><pre class="cmd">node bridge/server.mjs</pre>' +
-              '<p class="help" style="margin-top:6px">要接大模型，启动前设置环境变量：</p><pre class="cmd">LLM_BASE_URL=https://api.deepseek.com/v1<br>LLM_API_KEY=sk-你的密钥<br>LLM_MODEL=deepseek-chat<br>node bridge/server.mjs</pre>' +
-              '<p class="help" style="margin-top:6px">真实发布会启动本机 Chrome，第一次需要登录平台账号；抖音、视频号要先选视频。</p></div></div>' +
+            '<div class="callout" style="align-items:flex-start">' + icon('shield') + '<div><b>服务端配置</b>' +
+              '<p class="help" style="margin-top:6px">密钥存在服务器 <code>/srv/clouddesk-api/config.db</code>（SQLite，600），启动时生成 <code>/run/clouddesk-api.env</code>（600）。前端只拿 <code>configured / model / baseHost</code>，拿不到 key。</p>' +
+              '<p class="help" style="margin-top:6px">发布用服务端 Chrome：第一次在下方登录平台，扫码一次后登录态保留在服务器。</p>' +
+              '<details style="margin-top:6px"><summary class="help" style="cursor:pointer">本机兜底（可选）</summary><pre class="cmd">node bridge/server.mjs</pre><p class="help">本机开发时才需要；线上站点默认连服务端。</p></details></div></div>' +
           '</div>' +
           bridgeDetailHTML() +
         '</div></div>' +
@@ -1433,7 +1535,7 @@
         '<div class="grid-2-even"><div><p class="small" style="font-weight:600;margin-bottom:6px">净收入</p><p class="help">净收入 = 不含税收入 − 不含税成本 + 厂商返佣 − 资金占用 − 交付成本。返佣按成本含税计，资金占用 = 合同额 ×（1 − 预付比例）× 年化资金成本 × 账期 ÷ 365。</p>' +
           '<p class="small" style="font-weight:600;margin:12px 0 6px">最低成交价</p><p class="help">按目标净利率反推：成交价 × [（1 − 目标净利率）÷（1 + 税率）−（1 − 预付比例）× 资金成本 × 账期 ÷ 365] = 成本 ÷（1 + 税率）− 返佣 + 交付成本。目标净利率过高时会返回「无解」，不会给出一个假底价。</p></div>' +
           '<div><p class="small" style="font-weight:600;margin-bottom:6px">G1 审批规则</p><ul class="help" style="padding-left:18px;line-height:1.9"><li>成交价低于最低成交价 → 必须 G1 审批，审批前不能对客。</li><li>净利率低于公司红线 → 必须 G1 审批。</li><li>通过后锁单，冻结价格快照；客户版报价单不含成本与净收入。</li><li>报价有效期到期后自动标记为已过期，需重新核价。</li></ul>' +
-          '<p class="small" style="font-weight:600;margin:12px 0 6px">版本</p><p class="help">CloudDesk v1.1 · 静态工作台 + 本机能力服务 · 数据存本机 localStorage。接入腾讯云 Billing API 后可自动拉子客账单与用量，本版为手工台账口径。</p></div>' +
+          '<p class="small" style="font-weight:600;margin:12px 0 6px">版本</p><p class="help">CloudDesk v1.2 · 线上工作台 + 服务端能力服务 · 台账存浏览器 localStorage。接入腾讯云 Billing API 后可自动拉子客账单与用量，本版为手工台账口径。</p></div>' +
         '</div>' +
       '</div></div>';
   }
@@ -1470,10 +1572,10 @@
     if (!/^https?:\/\//.test(url)) { toast('服务地址要以 http:// 或 https:// 开头', 'err'); return; }
     var auto = !!($('#bridgeAuto') || {}).checked;
     CD.bridge.save(url, token, auto);
-    toast('正在连接本机服务…');
+    toast('正在连接能力服务…');
     CD.bridge.check(true).then(function (info) {
       refresh();
-      if (info) toast(info.llm && info.llm.configured ? '本机服务在线，AI 已配置' : '本机服务在线，模型未配置，将使用模板生成');
+      if (info) toast(info.llm && info.llm.configured ? '能力服务在线，AI 已配置' : '能力服务在线，模型未配置，将使用模板生成');
       else toast('连接失败：' + CD.bridge.error, 'err');
     });
   }
@@ -1497,7 +1599,7 @@
   CD.actions['reset-modal'] = function () {
     openModal({
       title: '重置演示数据',
-      body: '<p>会清空本机的报价、客户、线索、内容台账与设置，恢复成初始演示数据。此操作不能撤销。</p><p class="help mt-2">建议先导出 JSON 备份。</p>',
+      body: '<p>会清空浏览器里的报价、客户、线索、内容台账与设置，恢复成初始演示数据。此操作不能撤销。</p><p class="help mt-2">建议先导出 JSON 备份。</p>',
       footer: '<button class="btn btn-ghost" type="button" data-action="close-modal">取消</button><button class="btn btn-danger" type="button" data-action="confirm-reset">确认重置</button>'
     });
   };
