@@ -566,7 +566,8 @@
       deliveryCost: 3000,
       targetMargin: s.targetMargin,
       note: '',
-      kbRef: null
+      kbRef: null,
+      reqRef: null
     };
   }
   function getDraft() {
@@ -669,6 +670,251 @@
     else if (e.target.id === 'pickPurchase') { st.purchase = clamp(num(e.target.value) / 100, 0.1, 1.5); var box2 = document.getElementById('cvmPickPreview'); if (box2) box2.innerHTML = cvmPickPreviewHTML(cvmPickState()); }
   });
 
+
+  /* ---------- 客户诉求文档 → 报价参数 ---------- */
+  function readDocxText(file) {
+    function inflateRaw(bytes) {
+      if (typeof DecompressionStream === 'undefined') return Promise.reject(new Error('浏览器不支持 docx 解压，请直接粘贴文字'));
+      var ds = new DecompressionStream('deflate-raw');
+      return new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+    }
+    function entryBytes(buf, name) {
+      var u8 = new Uint8Array(buf), dv = new DataView(buf), eocd = -1;
+      for (var i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) {
+        if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+      }
+      if (eocd < 0) return Promise.reject(new Error('不是有效的 docx 文件'));
+      var count = dv.getUint16(eocd + 10, true), off = dv.getUint32(eocd + 16, true);
+      for (var n = 0; n < count; n++) {
+        if (dv.getUint32(off, true) !== 0x02014b50) break;
+        var method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true);
+        var nlen = dv.getUint16(off + 28, true), elen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
+        var loff = dv.getUint32(off + 42, true);
+        var fn = new TextDecoder().decode(u8.subarray(off + 46, off + 46 + nlen));
+        if (fn === name) {
+          if (dv.getUint32(loff, true) !== 0x04034b50) break;
+          var ln = dv.getUint16(loff + 26, true), le = dv.getUint16(loff + 28, true), dOff = loff + 30 + ln + le;
+          var data = u8.subarray(dOff, dOff + csize);
+          if (method === 0) return Promise.resolve(data);
+          if (method === 8) return inflateRaw(data);
+          break;
+        }
+        off += 46 + nlen + elen + clen;
+      }
+      return Promise.reject(new Error('docx 里找不到正文'));
+    }
+    return file.arrayBuffer().then(function (buf) {
+      return entryBytes(buf, 'word/document.xml');
+    }).then(function (bytes) {
+      var xml = new TextDecoder('utf-8').decode(bytes);
+      var doc = new DOMParser().parseFromString(xml, 'application/xml');
+      var ps = doc.getElementsByTagName('w:p'), lines = [];
+      for (var i = 0; i < ps.length; i++) {
+        var ts = ps[i].getElementsByTagName('w:t'), s = '';
+        for (var j = 0; j < ts.length; j++) s += ts[j].textContent;
+        if (s) lines.push(s);
+      }
+      return lines.join('\n');
+    });
+  }
+
+  function readReqFile(file) {
+    var name = String(file.name || '').toLowerCase();
+    if (/\.docx$/.test(name)) return readDocxText(file);
+    if (/\.pdf$/.test(name)) return Promise.reject(new Error('PDF 暂不支持，请复制文字或转成 docx'));
+    if (file.text) return file.text();
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(String(r.result || '')); };
+      r.onerror = function () { reject(new Error('文件读取失败')); };
+      r.readAsText(file);
+    });
+  }
+
+  function parseCpuMem(text) {
+    var m = text.match(/(\d{1,3})\s*(?:核|vCPU|vcpu|C)\s*[\/\s]?\s*(\d{1,4})\s*(?:G|GB|GiB)\b/i);
+    if (!m) return null;
+    return Number(m[1]) + '核' + Number(m[2]) + 'GB';
+  }
+
+  function parseRequirement(text, ai) {
+    ai = ai || {};
+    var data = cvmData();
+    if (!data) throw new Error('报价知识库机型价还没加载，请刷新页面');
+    var t = String(text || '').replace(/\r/g, '');
+    var customer = '';
+    var cm = t.match(/(?:客户名称|客户|甲方|公司名称|单位名称)\s*[：:]\s*([^\n，,。；;]{2,40})/);
+    if (!cm) cm = t.match(/(?:客户|甲方)\s*(?:是|为)\s*([^\n，,。；;]{2,40})/);
+    if (cm) customer = cm[1].trim();
+    if (!customer) {
+      var cc = t.match(/([\u4e00-\u9fa5A-Za-z0-9（）()]{2,40}(?:股份有限公司|有限公司|科技有限公司|集团有限公司|集团))/);
+      if (cc) customer = cc[1].trim();
+    }
+    if (ai.customer) customer = String(ai.customer);
+
+    var region = null;
+    var clean = function (n) { return n.replace('（惠）', ''); };
+    for (var i = 0; i < data.regions.length; i++) {
+      if (t.indexOf(clean(data.regions[i].name)) >= 0) { region = data.regions[i]; break; }
+    }
+    if (!region && /香港/.test(t)) region = data.regions.filter(function (r) { return r.name.indexOf('香港') >= 0; })[0];
+    if (!region) region = data.regions.filter(function (r) { return r.name === '广州'; })[0] || data.regions[0];
+    if (ai.region) {
+      for (var aiRi = 0; aiRi < data.regions.length; aiRi++) {
+        if (clean(data.regions[aiRi].name).indexOf(String(ai.region).replace('（惠）', '')) >= 0 || String(ai.region).indexOf(clean(data.regions[aiRi].name)) >= 0) { region = data.regions[aiRi]; break; }
+      }
+    }
+
+    var qm = t.match(/(\d{1,4})\s*(?:台|节点|实例|个)/) || t.match(/(?:数量|台数)[：:\s]*(\d{1,4})/);
+    var qty = qm ? Math.max(1, Number(qm[1])) : 1;
+    if (ai.qty) qty = Math.max(1, Math.min(10000, Number(ai.qty)));
+
+    var term = 'year';
+    if (/(5\s*年|五年)/.test(t)) term = 'y5';
+    else if (/(3\s*年|三年)/.test(t)) term = 'y3';
+    else if (/(包月|月付|按月|每月)/.test(t)) term = 'month';
+    else if (/(包年|年付|按年|一年|1\s*年)/.test(t)) term = 'year';
+    if (CVM_TERMS[ai.term] && !/(5\s*年|五年|3\s*年|三年|包月|月付|按月|每月|包年|年付|按年|一年|1\s*年)/.test(t)) term = ai.term;
+
+    var budget = 0;
+    var bm = t.match(/预算[^\d]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(万|w|元)/i);
+    if (bm) budget = Number(bm[1]) * (/万|w/i.test(bm[2]) ? 10000 : 1);
+    if (ai.budgetYuan) budget = Math.max(0, Number(ai.budgetYuan));
+    var delivery = (/(迁移|实施|驻场|部署|割接)/.test(t) || ai.delivery === true) ? 3000 : 0;
+
+    var spec = null, regionForSpec = region;
+    if (ai.specCode) {
+      var aiCode = String(ai.specCode).toUpperCase();
+      for (var ar = 0; ar < data.regions.length && !spec; ar++) {
+        for (var ac = 0; ac < data.regions[ar].rows.length; ac++) {
+          if (String(data.regions[ar].rows[ac][1]).toUpperCase() === aiCode) { spec = data.regions[ar].rows[ac]; regionForSpec = data.regions[ar]; break; }
+        }
+      }
+    }
+    var sm = t.match(/\b((?:SA9e|SA9|S9e|S9pro|S9|SA5|S8|SA4|SA3|SA2|S6|S5|S4|S3|S2|MA9m|MA9e|MA9|M9e|M9pro|M9|MA5|M8|M6|M5|M4|MA4|MA3|MA2|C6|C5|C4)\.(?:[A-Z0-9]+))\b/i);
+    if (sm) {
+      var code = sm[1].toUpperCase();
+      var hit = null;
+      for (var ri = 0; ri < data.regions.length && !hit; ri++) {
+        for (var rj = 0; rj < data.regions[ri].rows.length; rj++) {
+          if (String(data.regions[ri].rows[rj][1]).toUpperCase() === code) { hit = data.regions[ri].rows[rj]; regionForSpec = data.regions[ri]; break; }
+        }
+      }
+      if (hit) spec = hit;
+    }
+    if (!spec && (ai.family || ai.cpuMem)) {
+      var aiFam = String(ai.family || '').toUpperCase();
+      var aiCpu = ai.cpuMem ? String(ai.cpuMem).replace(/G(B|iB)?$/i, 'GB') : parseCpuMem(t);
+      if (!/GB$/.test(aiCpu)) aiCpu = aiCpu.replace(/G$/, 'GB');
+      var aiRows = regionForSpec.rows.filter(function (r) {
+        var okCpu = !aiCpu || r[2] === aiCpu;
+        var okFam = !aiFam || r[0].toUpperCase().indexOf(aiFam) >= 0;
+        return okCpu && okFam;
+      });
+      if (aiRows.length) spec = aiRows[0];
+    }
+    if (!spec) {
+      var fm = t.match(/\b(SA9e|SA9|S9e|S9pro|S9|SA5|S8|SA4|SA3|SA2|S6|S5|S4|S3|S2|MA9m|MA9e|MA9|M9e|M9pro|M9|MA5|M8|M6|M5|M4|MA4|MA3|MA2|C6|C5|C4)\b/i);
+      var cpuMem = parseCpuMem(t);
+      if (cpuMem) {
+        var rows = regionForSpec.rows;
+        var cand = rows.filter(function (r) { return r[2] === cpuMem; });
+        if (fm) cand = cand.filter(function (r) { return r[0].toUpperCase().indexOf(fm[1].toUpperCase()) >= 0; });
+        var prefer = ['标准型SA9', '标准型S9', '标准型SA5', '标准型S5'];
+        cand.sort(function (a, b) { return (prefer.indexOf(a[0]) < 0 ? 9 : prefer.indexOf(a[0])) - (prefer.indexOf(b[0]) < 0 ? 9 : prefer.indexOf(b[0])); });
+        if (cand.length) spec = cand[0];
+      }
+    }
+    if (!spec && ai.type !== 'workbuddy' && !/WorkBuddy/i.test(t)) {
+      throw new Error('没识别到机型/核数。请在文档里写明，例如「SA9 4核8GB 40台 包年」，或包含 WorkBuddy 坐席数。');
+    }
+
+    var d = getDraft();
+    var product, list, cost, ref, summary, unit, purchase = 0.85;
+    if (spec) {
+      region = regionForSpec;
+      unit = Number(spec[CVM_TERMS[term].idx]) || 0;
+      if (!(unit > 0)) throw new Error('该机型在「' + CVM_TERMS[term].label + '」周期没有价格，请换个周期');
+      list = Math.round(unit * qty);
+      cost = Math.round(list * purchase);
+      product = '腾讯云 CVM ' + spec[1] + ' · ' + spec[2] + ' · ' + region.name + ' · ' + CVM_TERMS[term].label + ' · ' + qty + ' 台';
+      ref = { spec: spec[1], cpu: spec[2], region: region.name, zone: region.zone || '', term: CVM_TERMS[term].label, unit: unit, qty: qty, purchase: purchase, capturedAt: data.capturedAt, unitLabel: '台' };
+      summary = (customer || '未识别客户') + ' · ' + spec[1] + ' ' + spec[2] + ' · ' + region.name + ' · ' + CVM_TERMS[term].label + ' × ' + qty + ' 台';
+    } else {
+      var plan = /专享版/.test(t) || /专享/.test(String(ai.family || '')) ? { name: '企业专享版', month: 316, year: 3792 } : { name: '企业旗舰版', month: 198, year: 2376 };
+      var wm = t.match(/(\d{1,5})\s*(?:个)?\s*(?:坐席|席位|人)/);
+      if (wm) qty = Math.max(1, Number(wm[1]));
+      var years = term === 'y3' ? 3 : term === 'y5' ? 5 : 1;
+      unit = (term === 'month' ? plan.month : plan.year) * years;
+      list = Math.round(unit * qty);
+      cost = Math.round(list * purchase);
+      product = 'WorkBuddy ' + plan.name + ' · ' + (term === 'month' ? '包月' : (term === 'y3' ? '3 年' : term === 'y5' ? '5 年' : '包年')) + ' · ' + qty + ' 坐席';
+      ref = { spec: plan.name, cpu: '坐席', region: 'WorkBuddy', zone: '官方订阅价', term: term === 'month' ? '包月' : '订阅', unit: unit, qty: qty, purchase: purchase, capturedAt: '2026-11-30', unitLabel: '坐席' };
+      summary = (customer || '未识别客户') + ' · WorkBuddy ' + plan.name + ' · ' + qty + ' 坐席';
+    }
+
+    var discount = budget > 0 && list > 0 ? clamp(budget / list, 0.4, 1) : 1;
+    if (budget > 0) summary += ' · 识别预算 ' + fmtMoney(budget) + ' · 建议折扣 ' + fmtPct(discount, 1);
+    return { customer: customer, product: product, qty: qty, list: list, cost: cost, delivery: delivery, discount: discount, ref: ref, summary: summary };
+  }
+
+  function parseRequirementSmart(text) {
+    function local(ai) {
+      var p = parseRequirement(text, ai || {});
+      p.source = ai ? '大模型识别' : '本地规则';
+      return p;
+    }
+    if (!CD.bridge || !CD.bridge.ai()) return Promise.resolve(local(null));
+    return CD.bridge.call('/parse-requirement', { method: 'POST', timeout: 50000, body: { text: text.slice(0, 20000) } })
+      .then(function (res) {
+        var ai = res && res.result;
+        if (!ai || ai.error) return local(null);
+        try { return local(ai); }
+        catch (e) { return local(null); }
+      })
+      .catch(function () { return local(null); });
+  }
+
+  function applyRequirement(p) {
+    var d = getDraft();
+    if (p.customer) d.customerName = p.customer;
+    d.product = p.product;
+    d.seats = p.qty;
+    d.listAmount = p.list;
+    d.unitCost = p.cost;
+    d.deliveryCost = p.delivery;
+    d.discount = p.discount;
+    d.kbRef = p.ref;
+    d.reqRef = { summary: p.summary, at: new Date().toLocaleString('zh-CN', { hour12: false }), source: p.source || '本地规则' };
+    refresh();
+  }
+
+  function openReqImport(text) {
+    openModal({
+      title: '上传客户诉求，自动生成报价参数',
+      sub: '支持粘贴文本，或上传 .txt / .md / .csv / .docx；识别客户、机型、核数、数量、周期和预算',
+      size: 'wide',
+      body: '<div class="field"><label for="reqText">客户诉求原文</label><textarea class="textarea" id="reqText" rows="10" placeholder="例：杭州某某科技有限公司续费腾讯云 CVM，SA9 4核8GB 共 40 台，包年，预算 8 万元，需要迁移实施。">' + esc(text || '') + '</textarea></div>' +
+        '<div class="row wrap mt-3"><input class="input" type="file" id="reqFile" accept=".txt,.md,.csv,.docx" style="max-width:380px"><span class="help">docx 在浏览器本地解析，不上传；PDF 请复制文字</span></div>' +
+        '<div class="callout mt-3">' + icon('spark') + '<div>识别后自动填入客户、产品、数量、标价、渠道成本和建议折扣；你再调整成交折扣，就能生成报价单。<br><span class="tiny muted">' + (CD.bridge && CD.bridge.ai() ? '大模型已连接：优先用 AI 抽取字段，价格仍按官方价目表计算。' : '大模型未连接：先用本地规则抽取；在设置里连上能力服务后会自动改用大模型。') + '</span></div></div>' +
+        '<div id="reqHint"></div>',
+      footer: '<button class="btn btn-ghost" type="button" data-action="close-modal">取消</button>' +
+        '<button class="btn btn-primary" type="button" data-action="req-parse">' + icon('spark') + '识别并生成参数</button>'
+    });
+  }
+
+  document.addEventListener('change', function (e) {
+    if (!e.target || e.target.id !== 'reqFile') return;
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    readReqFile(file).then(function (text) {
+      var box = document.getElementById('reqText');
+      if (box) box.value = text;
+      var hint = document.getElementById('reqHint');
+      if (hint) hint.innerHTML = '<p class="help mt-2">已读取 ' + esc(file.name) + '，共 ' + text.length + ' 字；点「识别并生成参数」。</p>';
+    }).catch(function (err) { toast(err.message || '文件读取失败', 'err'); });
+  });
+
   function quoteResultHTML(d) {
     var r = E.calcQuote(d);
     var tiers = E.computeTiers(d);
@@ -747,8 +993,9 @@
             '<div class="field"><label for="fProduct">产品 / 资源包<span class="req">*</span></label><input class="input" id="fProduct" value="' + esc(d.product) + '" data-q="product"></div>' +
             '<div class="field"><label for="fSeats">坐席 / 数量</label><input class="input num" id="fSeats" type="number" min="0" step="1" value="' + (d.seats || 0) + '" data-q="seats"></div>' +
           '</div>' +
-          '<div class="row wrap mt-3"><button class="btn btn-outline btn-sm" type="button" data-action="open-cvm-picker">' + icon('calc') + '从腾讯云机型价选</button><span class="help">按地域 / 机型 / 核数带出官方价与渠道成本</span></div>' +
-          (d.kbRef ? '<div class="callout kb-ref mt-3">' + icon('file') + '<div><b>官方价已带入</b> · ' + esc(d.kbRef.spec) + ' · ' + esc(d.kbRef.cpu) + ' · ' + esc(d.kbRef.region) + ' / ' + esc(d.kbRef.term) + ' ' + fmtMoney(d.kbRef.unit, 2) + ' × ' + d.kbRef.qty + ' 台 · 渠道进货 ' + fmtPct(d.kbRef.purchase, 0) + '<br><span class="tiny muted">快照 ' + esc(d.kbRef.capturedAt) + '；不同机型 / 地域价格不同，可在本单改成交折扣。</span></div></div>' : '') +
+          '<div class="row wrap mt-3"><button class="btn btn-outline btn-sm" type="button" data-action="open-cvm-picker">' + icon('calc') + '从腾讯云机型价选</button><button class="btn btn-outline btn-sm" type="button" data-action="open-req-import">' + icon('file') + '上传客户诉求</button><span class="help">选机型或传一份客户需求，自动生成报价参数</span></div>' +
+          (d.kbRef ? '<div class="callout kb-ref mt-3">' + icon('file') + '<div><b>官方价已带入</b> · ' + esc(d.kbRef.spec) + ' · ' + esc(d.kbRef.cpu) + ' · ' + esc(d.kbRef.region) + ' / ' + esc(d.kbRef.term) + ' ' + fmtMoney(d.kbRef.unit, 2) + ' × ' + d.kbRef.qty + ' ' + (d.kbRef.unitLabel || '台') + ' · 渠道进货 ' + fmtPct(d.kbRef.purchase, 0) + '<br><span class="tiny muted">快照 ' + esc(d.kbRef.capturedAt) + '；不同机型 / 地域价格不同，可在本单改成交折扣。</span></div></div>' : '') +
+          (d.reqRef ? '<div class="callout kb-ref mt-3">' + icon('spark') + '<div><b>已按客户诉求生成参数</b> · ' + esc(d.reqRef.summary) + '<br><span class="tiny muted">识别方式：' + esc(d.reqRef.source || '本地规则') + '；请核对客户、机型、数量和预算，成交折扣可直接改，确认后生成报价单。</span></div></div>' : '') +
         '</div>' +
         '<div class="form-section">' +
           '<div class="section-title"><span class="idx">2</span>价格与成本<span class="hint">都用含税金额</span></div>' +
@@ -793,6 +1040,24 @@
   };
 
   CD.actions['open-cvm-picker'] = openCvmPicker;
+  CD.actions['open-req-import'] = function () { openReqImport(''); };
+
+  CD.actions['req-parse'] = function (el) {
+    var box = document.getElementById('reqText');
+    var text = box ? box.value : '';
+    if (!text.trim()) { toast('请先粘贴或上传客户诉求', 'err'); if (box) box.focus(); return; }
+    var btn = el, old = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = icon('spark') + '识别中…'; }
+    parseRequirementSmart(text).then(function (p) {
+      applyRequirement(p);
+      closeModal();
+      toast('已生成报价参数 · ' + p.product + ' · ' + p.source);
+    }).catch(function (err) {
+      var hint = document.getElementById('reqHint');
+      if (hint) hint.innerHTML = '<div class="risk-box risk-warn mt-3">' + icon('alert') + '<div>' + esc(err.message || '识别失败') + '</div></div>';
+      if (btn && document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = old; }
+    });
+  };
 
   CD.actions['apply-cvm-pick'] = function () {
     var st = cvmPickState();
@@ -807,7 +1072,7 @@
     d.unitCost = Math.round(list * st.purchase);
     d.deliveryCost = 0;
     d.discount = 1;
-    d.kbRef = { spec: st.spec[1], cpu: st.spec[2], region: st.region.name, zone: st.region.zone || '', term: CVM_TERMS[st.term].label, unit: unit, qty: st.qty, purchase: st.purchase, capturedAt: st.data.capturedAt };
+    d.kbRef = { spec: st.spec[1], cpu: st.spec[2], region: st.region.name, zone: st.region.zone || '', term: CVM_TERMS[st.term].label, unit: unit, qty: st.qty, purchase: st.purchase, capturedAt: st.data.capturedAt, unitLabel: '台' };
     closeModal();
     refresh();
     toast('已带入 ' + st.spec[1] + ' 官方价 · ' + fmtMoney(list));
