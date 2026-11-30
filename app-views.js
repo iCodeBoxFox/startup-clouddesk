@@ -935,7 +935,7 @@
     refresh();
     try {
       var info = await CD.bridge.check(true);
-      if (!info) throw new Error('能力服务未连接：先运行 node bridge/server.mjs');
+      if (!info) throw new Error(/\.github\.io$/.test(location.hostname) ? 'GitHub Pages（https）无法访问 http 能力服务，请用服务器版 http://101.200.189.184/clouddesk/ 抓取' : '能力服务未连接：先运行 node bridge/server.mjs');
       var data = await CD.bridge.call('/topics?q=' + encodeURIComponent(q) + '&limit=10&source=' + encodeURIComponent(src), { timeout: 45000 });
       topicState.items = data.items || [];
       topicState.fetchedAt = data.fetchedAt || '';
