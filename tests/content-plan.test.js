@@ -12,6 +12,7 @@ globalThis.localStorage = {
   removeItem: (k) => { mem.delete(k); }
 };
 globalThis.CloudDeskEngine = require('../engine.js');
+require('../topics-pool.js');
 require('../seed.js');
 require('../store.js');
 const E = globalThis.CloudDeskEngine;

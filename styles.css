@@ -821,6 +821,18 @@ img, svg { vertical-align: middle; }
 .plan-status { text-align: left; }
 .plan-actions { display: flex; gap: 6px; justify-content: flex-end; }
 
+/* ---------- 选题池 ---------- */
+.pool-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.pool-stats > div { background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: var(--r-md); padding: 8px 10px; min-width: 0; }
+.pool-stats span { display: block; font-size: 11px; color: var(--muted); }
+.pool-stats strong { display: block; margin-top: 2px; font-size: 17px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.pool-list { border-top: 1px solid var(--line-soft); }
+.pool-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.pool-row:last-child { border-bottom: 0; }
+.pool-main { min-width: 0; }
+.pool-main strong { display: block; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--ink); }
+.pool-meta { margin-top: 2px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 /* ---------- report ---------- */
 .report-paper {
   max-width: 880px;
@@ -1107,7 +1119,6 @@ img, svg { vertical-align: middle; }
   .kb-quicknav { gap: 6px; }
   .kb-quicknav .chip { flex: 1 1 auto; justify-content: center; }
 }
-
 .kb-price-bar { justify-content: flex-start; }
 .kb-price-bar .kb-family .select { width: 180px; }
 .kb-price-bar .btn { flex: 0 0 auto; }
@@ -1117,6 +1128,7 @@ img, svg { vertical-align: middle; }
   .kb-price-bar .kb-family .select { width: 100%; }
   .kb-price-bar .btn { width: 100%; }
 }
+
 
 .kb-region-cover { border-bottom: 1px solid var(--line-soft); }
 .kb-region-cover > summary { padding: 10px 18px; font-size: 12px; color: var(--primary); cursor: pointer; user-select: none; }

@@ -46,6 +46,7 @@
       s.content.drafts = arr(s.content.drafts);
       s.content.ledger = arr(s.content.ledger);
       s.content.plan = arr(s.content.plan);
+      s.content.pool = arr(s.content.pool);
       s.settings = s.settings || root.CloudDeskSeed.build().settings;
       s.seq = s.seq || { quote: 1030, customer: s.customers.length, lead: s.leads.length };
       return s;
@@ -388,6 +389,134 @@
       }) || null;
     },
 
+    /* ---------- 选题池（底池 CSV + Skill 扩张） ---------- */
+    ensureTopicPool: function () {
+      var st = this.state;
+      if (!arr(st.content.pool).length && root.CloudDeskTopicPool && arr(root.CloudDeskTopicPool.items).length) {
+        st.content.pool = root.CloudDeskTopicPool.items.map(function (x) { return Object.assign({}, x); });
+        this.save();
+      }
+      return arr(st.content.pool);
+    },
+
+    poolStats: function () {
+      var pool = this.ensureTopicPool();
+      var by = { active: 0, candidate: 0, used: 0, disabled: 0 };
+      var sources = {};
+      pool.forEach(function (x) {
+        if (by[x.status] == null) by.active++; else by[x.status]++;
+        sources[x.source || 'unknown'] = (sources[x.source || 'unknown'] || 0) + 1;
+      });
+      return { total: pool.length, active: by.active, candidate: by.candidate, used: by.used, disabled: by.disabled, sources: sources };
+    },
+
+    addPoolItems: function (items, source) {
+      var pool = this.ensureTopicPool();
+      var seen = {};
+      pool.forEach(function (x) { seen[x.fingerprint] = true; });
+      var added = 0, skipped = 0;
+      arr(items).forEach(function (x) {
+        var title = String(x.title || '').trim();
+        if (!title) { skipped++; return; }
+        var fp = x.fingerprint || [x.audience || '通用', x.pain || '云渠道', x.type || '问答'].join('-');
+        if (seen[fp]) { skipped++; return; }
+        seen[fp] = true;
+        pool.push({
+          id: x.id || 'S' + Date.now().toString(36).slice(-5) + added,
+          type: x.type || '问答',
+          audience: x.audience || '10–50 人的云代理商',
+          pain: x.pain || '续费被涨价',
+          title: title,
+          hook: x.hook || '',
+          platform: x.platform || '全平台',
+          platformKey: x.platformKey || 'xhs',
+          cta: x.cta || '私信「内容」',
+          status: x.status || 'candidate',
+          fingerprint: fp,
+          source: source || x.source || 'skill',
+          tone: x.tone || '实战复盘',
+          points: Array.isArray(x.points) && x.points.length ? x.points.slice(0, 3) : ['来自真实讨论的信号', '给出可执行做法', '用案例收尾'],
+          evidence: Array.isArray(x.evidence) ? x.evidence.slice(0, 3) : [],
+          addedAt: nowStamp()
+        });
+        added++;
+      });
+      if (added) this.save();
+      return { ok: true, added: added, skipped: skipped, total: pool.length };
+    },
+
+    syncPool: function (items) {
+      if (!arr(items).length) return { added: 0, total: this.ensureTopicPool().length };
+      var pool = this.ensureTopicPool();
+      var have = {};
+      pool.forEach(function (x) { have[x.fingerprint] = true; });
+      var added = 0;
+      arr(items).forEach(function (x) {
+        if (!x || !x.fingerprint || have[x.fingerprint]) return;
+        have[x.fingerprint] = true;
+        pool.push(Object.assign({}, x));
+        added++;
+      });
+      if (added) this.save();
+      return { added: added, total: pool.length };
+    },
+
+    setPoolStatus: function (key, status) {
+      var hit = this.ensureTopicPool().find(function (x) { return x.id === key || x.fingerprint === key; });
+      if (!hit) return null;
+      hit.status = status;
+      this.save();
+      return hit;
+    },
+
+    poolActive: function () {
+      return this.ensureTopicPool().filter(function (x) { return x.status === 'active'; });
+    },
+
+    planUsedFingerprints: function (exceptId) {
+      var used = {};
+      arr(this.state.content.plan).forEach(function (r) { if (r.id !== exceptId && r.fingerprint) used[r.fingerprint] = true; });
+      return used;
+    },
+
+    poolPick: function (used, exclude, start) {
+      var pool = this.poolActive();
+      var n = pool.length;
+      if (!n) return null;
+      var s = ((Number(start) || 0) % n + n) % n;
+      for (var k = 0; k < n; k++) {
+        var x = pool[(s + k) % n];
+        if (used && used[x.fingerprint]) continue;
+        if (exclude && exclude.indexOf(x.fingerprint) >= 0) continue;
+        return x;
+      }
+      return null;
+    },
+
+    fillPlanRow: function (r, used) {
+      var t = this.poolPick(used, null, this.planSeed(r.date) * 37);
+      if (!t) {
+        var old = this.planTopicAt(r.date, 0);
+        r.topic = old.topic;
+        r.points = (old.points || []).slice(0, 3);
+        r.tone = old.tone || '实战复盘';
+        r.fingerprint = '';
+        r.poolId = '';
+        r.source = '内置';
+        return r;
+      }
+      r.topic = t.title;
+      r.points = (t.points || []).slice(0, 3);
+      r.tone = t.tone || '实战复盘';
+      r.product = 'WorkBuddy 企业版';
+      r.audience = t.audience || r.audience;
+      r.poolId = t.id;
+      r.fingerprint = t.fingerprint;
+      r.source = t.source || '选题池';
+      if (used) used[t.fingerprint] = true;
+      return r;
+    },
+
     /* ---------- 每日发布计划（每天发什么主题、发到哪个平台） ---------- */
     ensureContentPlan: function (days) {
       days = Math.max(1, Math.min(14, Number(days) || 7));
@@ -402,6 +531,12 @@
         if (!have[date]) kept.push(this.buildPlanRow(date));
       }
       kept.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+      var self = this;
+      var used = this.planUsedFingerprints('');
+      kept.forEach(function (r) {
+        if (!r.fingerprint && !r.generatedAt) self.fillPlanRow(r, used);
+        else if (r.fingerprint) used[r.fingerprint] = true;
+      });
       st.content.plan = kept;
       if (JSON.stringify(kept) !== before) this.save();
       return kept;
@@ -419,7 +554,6 @@
     },
 
     buildPlanRow: function (date) {
-      var t = this.planTopicAt(date, 0);
       var n = this.planSeed(date);
       var platforms = ['bilibili', 'douyin', 'xhs', 'channels'];
       var week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -429,12 +563,15 @@
         date: date,
         weekday: week[isNaN(d.getTime()) ? 0 : d.getDay()],
         platform: platforms[n % platforms.length],
-        topic: t.topic,
-        points: (t.points || []).slice(0, 3),
-        tone: t.tone || '实战复盘',
+        topic: '',
+        points: [],
+        tone: '实战复盘',
         product: 'WorkBuddy 企业版',
         audience: '10–50 人的云代理商',
         offset: 0,
+        fingerprint: '',
+        poolId: '',
+        source: '',
         packId: '',
         generatedAt: ''
       };
@@ -447,12 +584,30 @@
     shufflePlanTopic: function (id) {
       var r = this.planRow(id);
       if (!r) return null;
-      var topics = root.CloudDeskSeed.contentTopics || [];
-      r.offset = ((r.offset || 0) + 1) % Math.max(1, topics.length);
-      var t = this.planTopicAt(r.date, r.offset);
-      r.topic = t.topic;
-      r.points = (t.points || []).slice(0, 3);
-      r.tone = t.tone || r.tone || '实战复盘';
+      var used = this.planUsedFingerprints(id);
+      var exclude = r.fingerprint ? [r.fingerprint] : [];
+      var pool = this.poolActive();
+      var cur = -1;
+      for (var i = 0; i < pool.length; i++) if (pool[i].fingerprint === r.fingerprint) { cur = i; break; }
+      var t = this.poolPick(used, exclude, cur + 1);
+      if (t) {
+        r.topic = t.title;
+        r.points = (t.points || []).slice(0, 3);
+        r.tone = t.tone || r.tone || '实战复盘';
+        r.audience = t.audience || r.audience;
+        r.poolId = t.id;
+        r.fingerprint = t.fingerprint;
+        r.source = t.source || '选题池';
+      } else {
+        var topics = root.CloudDeskSeed.contentTopics || [];
+        r.offset = ((r.offset || 0) + 1) % Math.max(1, topics.length);
+        var old = this.planTopicAt(r.date, r.offset);
+        r.topic = old.topic;
+        r.points = (old.points || []).slice(0, 3);
+        r.fingerprint = '';
+        r.poolId = '';
+        r.source = '内置';
+      }
       r.packId = '';
       r.generatedAt = '';
       this.save();
@@ -466,6 +621,15 @@
       r.generatedAt = nowStamp();
       this.save();
       return r;
+    },
+
+    markPlanUsed: function (topic, platform, date) {
+      var t = String(topic || '').toLowerCase();
+      var cands = arr(this.state.content.plan).filter(function (r) {
+        return r.platform === platform && String(r.topic || '').toLowerCase() === t;
+      });
+      var row = cands.find(function (r) { return r.date === date; }) || cands[0];
+      if (row && row.fingerprint) this.setPoolStatus(row.fingerprint, 'used');
     },
 
     planStatus: function (r) {
@@ -509,6 +673,7 @@
         publishedAt: status === 'published' ? nowStamp() : ''
       };
       this.state.content.ledger.unshift(entry);
+      this.markPlanUsed(o.topic, o.platform, entry.date);
       var pn = (root.CloudDeskSeed.platforms[o.platform] || {}).name;
       this.log(status === 'assisted' ? '已打开发布页（待确认）' : status === 'failed' ? '发布失败' : (mode === 'bridge' ? '真实发布完成' : '模拟发布记账'),
         pn + '《' + o.title + '》' + (o.note ? ' · ' + o.note : ''), { tag: 'content', ref: entry.id, actor: '系统' });
@@ -530,6 +695,7 @@
       if (!entry) return null;
       entry.status = 'published';
       entry.publishedAt = nowStamp();
+      this.markPlanUsed(entry.topic, entry.platform, entry.date);
       this.log('确认内容已发布', (root.CloudDeskSeed.platforms[entry.platform] || {}).name + '《' + entry.title + '》', { tag: 'content', ref: entry.id });
       this.save();
       return entry;
