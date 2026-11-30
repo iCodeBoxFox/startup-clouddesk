@@ -1002,3 +1002,16 @@ img, svg { vertical-align: middle; }
   .kb-scroll-hint { display: flex; align-items: center; gap: 6px; padding: 9px 16px 0; font-size: 11px; color: var(--muted); }
   .kb-scroll-hint svg { width: 13px; height: 13px; }
 }
+
+/* ---------- 报价知识库 · CVM 机型价目 ---------- */
+.kb-price-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1px solid var(--line-soft); }
+.kb-family { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.kb-family .select { width: 200px; min-height: 34px; font-size: 13px; }
+.kb-price-table td:first-child, .kb-price-table th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.kb-price-table th:first-child { background: var(--surface-2); }
+.kb-price-table tbody tr:hover td:first-child { background: #f8faff; }
+@media (max-width: 680px) {
+  .data-table.kb-price-table { min-width: 940px; }
+  .kb-family { width: 100%; }
+  .kb-family .select { flex: 1; width: auto; }
+}

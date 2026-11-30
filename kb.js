@@ -10,11 +10,13 @@
   var icon = H.icon;
 
   var SNAPSHOT_DATE = '2026-11-30';
+  var CVM = root.CloudDeskKbCvm || { families: [], rows: [], capturedAt: SNAPSHOT_DATE, sourceUrl: 'https://buy.cloud.tencent.com/price/cvm/overview' };
 
   var SOURCES = {
     cvmPrice: { name: '云服务器 · 价格总览', url: 'https://cloud.tencent.com/document/product/213/2176', updated: '2026-05-06' },
     cvmBuy: { name: '云服务器 · 官方定价页', url: 'https://buy.cloud.tencent.com/price/cvm/overview', updated: '实时' },
     cvmCalc: { name: 'CVM 价格计算器', url: 'https://buy.cloud.tencent.com/price/cvm/calculator', updated: '实时' },
+    cvmGz: { name: '云服务器定价 · 广州六区（惠）', url: CVM.sourceUrl, updated: CVM.capturedAt },
     wbVersion: { name: 'WorkBuddy Enterprise · 版本说明', url: 'https://cloud.tencent.com/document/product/1831/134332', updated: '2026-11-29' },
     wbBilling: { name: 'WorkBuddy Enterprise · 计费概述', url: 'https://cloud.tencent.com/document/product/1831/134333', updated: '2026-09-29' },
     wbRules: { name: 'WorkBuddy Enterprise · 计费说明', url: 'https://cloud.tencent.com/document/product/1831/134334', updated: '2026-10-27' },
@@ -22,6 +24,12 @@
   };
 
   var GROUPS = [
+    {
+      id: 'cvm-instances', product: '腾讯云 CVM', title: 'CVM 机型价目表（按核数）',
+      desc: '同一机型按核数与内存分档，每个配置的按量价、标准月价、包月、包年、3 年、5 年价都在这里。默认展示最新的标准型 SA9，可切换系列或直接搜索「4核8G」。',
+      kind: 'price', updated: CVM.capturedAt, sources: ['cvmGz', 'cvmBuy'],
+      note: '抓取条件：地域 广州、可用区 广州六区（惠）、系统 Linux、价格类型 官网优惠价，摘录于 ' + CVM.capturedAt + '，共 ' + CVM.rows.length + ' 个配置。价格随地域、可用区和活动变化；系统盘、数据盘、带宽另计。'
+    },
     {
       id: 'cvm-cn', product: '腾讯云 CVM', title: '包年包月时长折扣（中国内地）',
       desc: '适用广州、北京、上海、南京地域。折扣只作用于 CPU 与内存，不含镜像、系统盘、数据盘和带宽。',
@@ -134,6 +142,10 @@
 
   function groupText(g) {
     var parts = [g.title, g.desc, g.product].concat(g.headers || [], g.columns || []);
+    if (g.kind === 'price') {
+      parts = parts.concat(CVM.families);
+      CVM.rows.forEach(function (r) { parts = parts.concat(r); });
+    }
     (g.rows || []).forEach(function (r) {
       if (Array.isArray(r)) parts = parts.concat(r);
       else parts = parts.concat([r.label, r.sub], r.cells || []);
@@ -142,10 +154,23 @@
     return parts.join(' ').toLowerCase();
   }
 
+  function priceRows(g) {
+    var q = String(CD.ui.kbQuery || '').trim().toLowerCase();
+    var fam = CD.ui.kbFamily || 'all';
+    return CVM.rows.filter(function (r) {
+      if (!q && fam !== 'all' && r[0] !== fam) return false;
+      return !q || r.join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+  }
+
   function visibleGroups() {
     var q = String(CD.ui.kbQuery || '').trim().toLowerCase();
     return GROUPS.filter(function (g) {
       if (CD.ui.kbFilter !== 'all' && g.product !== CD.ui.kbFilter) return false;
+      if (g.kind === 'price') {
+        if (q && priceRows(g).length === 0) return false;
+        return true;
+      }
       return !q || groupText(g).indexOf(q) >= 0;
     });
   }
@@ -194,13 +219,49 @@
     }).join('');
   }
 
+  function moneyCell(v) {
+    return '<td class="num kb-nowrap">' + esc(v === '0' ? '—' : '¥' + v) + '</td>';
+  }
+
+  function priceTableHTML(g) {
+    var rows = priceRows(g);
+    var fam = CD.ui.kbFamily || 'all';
+    var q = String(CD.ui.kbQuery || '').trim();
+    var opts = ['<option value="all"' + (fam === 'all' ? ' selected' : '') + '>全部系列（' + CVM.rows.length + '）</option>'].concat(
+      CVM.families.map(function (f) {
+        return '<option value="' + esc(f) + '"' + (fam === f ? ' selected' : '') + '>' + esc(f) + '</option>';
+      })
+    ).join('');
+    return '<div class="kb-price-bar">' +
+        '<label class="kb-family"><span>机型系列</span><select class="select" id="kbFamily">' + opts + '</select></label>' +
+        '<span class="tag tag-strong">' + esc(CVM.zone) + ' · ' + esc(CVM.priceMode) + '</span>' +
+        '<span class="tiny muted">' + (q ? '搜索中：跨全部系列' : '显示 ' + rows.length + ' / ' + CVM.rows.length + ' 个配置') + '</span>' +
+      '</div>' +
+      '<div class="table-wrap"><table class="data-table kb-table kb-price-table"><thead><tr>' +
+        '<th>机型 / 规格</th><th class="kb-center">核 / 内存</th>' +
+        '<th class="num">按量 T1<br>(元/小时)</th><th class="num">T2<br>(元/小时)</th><th class="num">T3<br>(元/小时)</th>' +
+        '<th class="num">标准月价</th><th class="num">包月</th><th class="num">包年</th><th class="num">3 年</th><th class="num">5 年</th>' +
+      '</tr></thead><tbody>' +
+        (rows.length ? rows.map(function (r) {
+          return '<tr data-family="' + esc(r[0]) + '">' +
+            '<td><div class="main-cell">' + esc(r[1]) + '</div><div class="sub-cell">' + esc(r[0]) + '</div></td>' +
+            '<td class="kb-center kb-nowrap">' + esc(r[2]) + '</td>' +
+            '<td class="num kb-nowrap">' + esc(r[3]) + '</td>' +
+            '<td class="num kb-nowrap">' + esc(r[4]) + '</td>' +
+            '<td class="num kb-nowrap">' + esc(r[5]) + '</td>' +
+            moneyCell(r[6]) + moneyCell(r[7]) + moneyCell(r[8]) + moneyCell(r[9]) + moneyCell(r[10]) +
+          '</tr>';
+        }).join('') : '<tr><td colspan="10"><div class="empty"><div class="ico">' + icon('file') + '</div><h4>没有匹配的机型</h4><p>换个系列或关键词，如「4核8G」「SA5」。</p></div></td></tr>') +
+      '</tbody></table></div>';
+  }
+
   function groupHTML(g) {
-    var body = g.kind === 'matrix' ? matrixHTML(g) : g.kind === 'table' ? tableHTML(g) : listHTML(g);
+    var body = g.kind === 'matrix' ? matrixHTML(g) : g.kind === 'table' ? tableHTML(g) : g.kind === 'price' ? priceTableHTML(g) : listHTML(g);
     return '<section class="card mt-3 kb-group">' +
       '<div class="card-head"><div><h3>' + esc(g.title) + ' <span class="tag">' + esc(g.product) + '</span></h3><div class="sub">' + esc(g.desc) + '</div></div>' +
       '<span class="tiny muted nowrap">官方更新 ' + esc(g.updated) + '</span></div>' +
-      (g.kind === 'matrix' || g.kind === 'table' ? '<div class="kb-scroll-hint">' + icon('arrow') + '<span>左右滑动查看完整报价</span></div>' : '') +
-      '<div class="card-body' + (g.kind === 'matrix' || g.kind === 'table' ? ' flush' : '') + '">' + body + '</div>' +
+      (g.kind === 'matrix' || g.kind === 'table' || g.kind === 'price' ? '<div class="kb-scroll-hint">' + icon('arrow') + '<span>左右滑动查看完整报价</span></div>' : '') +
+      '<div class="card-body' + (g.kind === 'matrix' || g.kind === 'table' ? ' flush' : g.kind === 'price' ? ' flush kb-price-body' : '') + '">' + body + '</div>' +
       (g.note ? '<div class="kb-note">' + icon('alert') + '<span>' + esc(g.note) + '</span></div>' : '') +
       '<div class="kb-src">' + sourcesHTML(g.sources) + '</div>' +
       '</section>';
@@ -211,17 +272,17 @@
     var q = CD.ui.kbQuery || '';
     var filter = CD.ui.kbFilter || 'all';
     return '<div class="page-head"><div><h2>腾讯云 / WorkBuddy 官方报价知识库</h2>' +
-        '<p class="sub">把腾讯云服务器（CVM）与 WorkBuddy 企业版的官方报价口径摘成一张表：包年包月折扣、按量阶梯、订阅价、加量包和续费规则。报价前先在这里核对，再回到官方页面确认最新价格。</p></div>' +
+        '<p class="sub">把腾讯云服务器（CVM）与 WorkBuddy 企业版的官方报价摘成一张表：CVM 每个机型按核数的月价 / 包年 / 3 年 / 5 年价与按量价，折扣口径，WorkBuddy 订阅价与加量包。报价前先在这里核对，再回到官方页面确认最新价格。</p></div>' +
         '<div class="page-actions"><a class="btn btn-outline" href="' + SOURCES.cvmCalc.url + '" target="_blank" rel="noopener">' + icon('calc') + '打开官方价格计算器</a></div>' +
       '</div>' +
       '<div class="callout kb-warn">' + icon('alert') + '<div><b>价格会调整。</b>本页是 ' + SNAPSHOT_DATE + ' 从官方文档摘录的快照，仅用于报价口径参考；成交前以官方定价页、价格计算器与当期账单为准。</div></div>' +
       '<div class="kpis kpis-3">' +
-        '<div class="stat"><div class="stat-label">官方报价分组</div><div class="stat-value">' + GROUPS.length + ' 组</div><div class="stat-foot">CVM 折扣 / 按量阶梯 / WorkBuddy 订阅与加量包</div></div>' +
+        '<div class="stat"><div class="stat-label">可查机型配置</div><div class="stat-value">' + CVM.rows.length + ' 个</div><div class="stat-foot">' + CVM.families.length + ' 个机型系列 · 按核数分档</div></div>' +
         '<div class="stat"><div class="stat-label">覆盖产品</div><div class="stat-value">2 类</div><div class="stat-foot">腾讯云 CVM · WorkBuddy 企业版</div></div>' +
         '<div class="stat"><div class="stat-label">官方来源</div><div class="stat-value">' + Object.keys(SOURCES).length + ' 个</div><div class="stat-foot">每个分组底部可直接打开原文</div></div>' +
       '</div>' +
       '<div class="card kb-toolbar-card"><div class="card-body"><div class="kb-toolbar">' +
-        '<div class="field kb-search"><label for="kbQuery">搜索报价</label><input class="input" id="kbQuery" type="search" value="' + esc(q) + '" placeholder="机型、版本或价格，如 SA5 / 198 / 加量包"></div>' +
+        '<div class="field kb-search"><label for="kbQuery">搜索报价</label><input class="input" id="kbQuery" type="search" value="' + esc(q) + '" placeholder="机型、核数或价格，如 SA5 / 4核8G / 198"></div>' +
         '<div class="chips">' + FILTERS.map(function (f) {
           return '<button class="chip ' + (filter === f.k ? 'is-active' : '') + '" type="button" data-action="kb-filter" data-k="' + esc(f.k) + '">' + esc(f.label) + '</button>';
         }).join('') + '</div>' +
@@ -234,19 +295,30 @@
 
   CD.ui.kbQuery = CD.ui.kbQuery || '';
   CD.ui.kbFilter = CD.ui.kbFilter || 'all';
+  CD.ui.kbFamily = CD.ui.kbFamily || (CVM.families.indexOf('标准型SA9') >= 0 ? '标准型SA9' : 'all');
 
   CD.actions['kb-filter'] = function (el) {
     CD.ui.kbFilter = el.getAttribute('data-k') || 'all';
     CD.refresh();
   };
 
-  document.addEventListener('input', function (e) {
-    if (!e.target || e.target.id !== 'kbQuery') return;
-    CD.ui.kbQuery = e.target.value;
+  function rerenderList() {
     var box = document.getElementById('kbList');
     if (!box) return;
     var groups = visibleGroups();
     box.innerHTML = groups.length ? groups.map(groupHTML).join('') : '<div class="card mt-3"><div class="empty"><div class="ico">' + icon('file') + '</div><h4>没有匹配的报价</h4><p>换一个关键词，或切回「全部」。</p></div></div>';
+  }
+
+  document.addEventListener('input', function (e) {
+    if (!e.target || e.target.id !== 'kbQuery') return;
+    CD.ui.kbQuery = e.target.value;
+    rerenderList();
+  });
+
+  document.addEventListener('change', function (e) {
+    if (!e.target || e.target.id !== 'kbFamily') return;
+    CD.ui.kbFamily = e.target.value || 'all';
+    rerenderList();
   });
 
   CD.register('kb', {
@@ -254,5 +326,5 @@
     actions: function () { return '<a class="btn btn-outline" href="' + SOURCES.wbBilling.url + '" target="_blank" rel="noopener">' + icon('file') + '<span class="btn-label">WorkBuddy 官方计费</span></a>'; }
   });
 
-  CD.kb = { snapshotDate: SNAPSHOT_DATE, sources: SOURCES, groups: GROUPS };
+  CD.kb = { snapshotDate: SNAPSHOT_DATE, sources: SOURCES, groups: GROUPS, cvm: CVM };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
