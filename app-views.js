@@ -351,7 +351,7 @@
     return Math.max(0, E.daysBetween((l.createdAt || today()).slice(0, 10), today()));
   }
   function welcomeText(l) {
-    return '您好' + l.name + '，我是云启渠道的客户经理。看到您在测算器上关注「' + (l.need || '云资源报价') + '」，按您 ' + (l.scale || '当前') + '的规模，续费前先把底价和净收入算清楚最省事。我稍后发您一份三档报价对比，明天再跟您确认，可以吗？';
+    return '您好' + l.name + '，我是' + ((Store.state.settings && Store.state.settings.shortName) || '云渠道商') + '的客户经理。看到您在测算器上关注「' + (l.need || '云资源报价') + '」，按您 ' + (l.scale || '当前') + '的规模，续费前先把底价和净收入算清楚最省事。我稍后发您一份三档报价对比，明天再跟您确认，可以吗？';
   }
   function parseSeats(scale) {
     var m = String(scale || '').match(/(\d+)\s*(?:[–\-~至]\s*(\d+))?/);
@@ -1502,13 +1502,12 @@
       '</div>' +
       '<div class="grid-2 mt-4">' +
         '<div class="card"><div class="card-head"><div><h3>四平台字段上限</h3><div class="sub">生成内容时按这些上限自动改写</div></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>平台</th><th class="num">标题</th><th class="num">正文</th><th class="num">标签</th></tr></thead><tbody>' + limits + '</tbody></table></div></div>' +
-        '<div class="card"><div class="card-head"><div><h3>数据与演示</h3><div class="sub">报价、客户、线索台账存在浏览器；能力服务在服务器</div></div></div><div class="card-body">' +
+        '<div class="card"><div class="card-head"><div><h3>数据与备份</h3><div class="sub">业务台账存在浏览器；能力服务在服务器</div></div></div><div class="card-body">' +
           '<div class="callout" style="margin-bottom:12px">' + icon('shield') + '<div>台账数据存浏览器 localStorage，不上传到能力服务；只有生成内容会发给模型接口。导出 JSON 可以备份或换机导入。</div></div>' +
           '<div class="row wrap"><button class="btn btn-outline" type="button" data-action="export-data">' + icon('download') + '导出 JSON</button>' +
           '<button class="btn btn-outline" type="button" data-action="import-data">' + icon('file') + '导入 JSON</button>' +
-          '<button class="btn btn-danger-soft" type="button" data-action="reset-modal">' + icon('refresh') + '重置演示数据</button></div>' +
-          '<p class="help mt-3">重置会清空浏览器里的修改，恢复成初始演示数据。正式使用前先导出备份。</p>' +
-          '<p class="help mt-2">想看主流程通不通？<a href="selftest.html" target="_blank" rel="noopener">打开端到端自测（21 个检查点）→</a></p>' +
+          '<button class="btn btn-danger-soft" type="button" data-action="reset-modal">' + icon('refresh') + '清空业务数据</button></div>' +
+          '<p class="help mt-3">清空会删除客户、报价、线索、内容台账与动作留痕，只保留报价口径设置与知识库。清空前先导出备份。</p>' +
         '</div></div>' +
       '</div>' +
       '<div class="card mt-4"><div class="card-head"><div><h3>能力服务（线上）</h3><div class="sub">选题抓取、大模型生成、平台登录与发布都由服务器执行；密钥存服务端 SQLite</div></div>' + bridgeStatusPill() + '</div>' +
@@ -1522,7 +1521,7 @@
               '</div>' +
               '<div class="row wrap mt-3"><button class="btn btn-primary" type="button" data-action="save-bridge">' + icon('check') + '保存并检测</button>' +
               '<button class="btn btn-outline" type="button" data-action="test-bridge">' + icon('refresh') + '测试连接</button>' +
-              '<a class="btn btn-ghost" href="bridge/README.md" target="_blank" rel="noopener">部署说明</a></div>' +
+              '<a class="btn btn-ghost" href="DEPLOY.md" target="_blank" rel="noopener">部署说明</a></div>' +
             '</div>' +
             '<div class="callout" style="align-items:flex-start">' + icon('shield') + '<div><b>服务端配置</b>' +
               '<p class="help" style="margin-top:6px">密钥存在服务器 <code>/srv/clouddesk-api/config.db</code>（SQLite，600），启动时生成 <code>/run/clouddesk-api.env</code>（600）。前端只拿 <code>configured / model / baseHost</code>，拿不到 key。</p>' +
@@ -1549,9 +1548,9 @@
     if (target < min) { toast('目标净利率不能低于净利红线', 'err'); return; }
     if (!(validity >= 1 && validity <= 90)) { toast('报价有效期需在 1–90 天', 'err'); return; }
     Store.updateSettings({
-      company: (($('#setCompany') || {}).value || '').trim() || '云启渠道（杭州）有限公司',
-      shortName: (($('#setShortName') || {}).value || '').trim() || '云启渠道',
-      approver: (($('#setApprover') || {}).value || '').trim() || '张明远',
+      company: (($('#setCompany') || {}).value || '').trim() || '云渠道商',
+      shortName: (($('#setShortName') || {}).value || '').trim() || '云渠道商',
+      approver: (($('#setApprover') || {}).value || '').trim() || '未设置',
       approverRole: (($('#setApproverRole') || {}).value || '').trim() || '总经理 · G1',
       targetMargin: target, minMargin: min,
       rebateRate: num(($('#setRebate') || {}).value) / 100,
@@ -1598,15 +1597,15 @@
 
   CD.actions['reset-modal'] = function () {
     openModal({
-      title: '重置演示数据',
-      body: '<p>会清空浏览器里的报价、客户、线索、内容台账与设置，恢复成初始演示数据。此操作不能撤销。</p><p class="help mt-2">建议先导出 JSON 备份。</p>',
+      title: '清空业务数据',
+      body: '<p>会删除本机的客户、报价、线索、内容台账与动作留痕，保留报价口径设置与知识库。此操作不能撤销。</p><p class="help mt-2">建议先导出 JSON 备份。</p>',
       footer: '<button class="btn btn-ghost" type="button" data-action="close-modal">取消</button><button class="btn btn-danger" type="button" data-action="confirm-reset">确认重置</button>'
     });
   };
   CD.actions['confirm-reset'] = function () {
     Store.resetDemo();
     contentPack = null; reportPreview = null; reportSubject = '';
-    closeModal(); refresh(); toast('已恢复演示数据');
+    closeModal(); refresh(); toast('已清空业务数据，知识库与设置保留');
   };
 
   CD.actions['import-data'] = function () {

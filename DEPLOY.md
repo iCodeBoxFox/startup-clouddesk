@@ -21,5 +21,22 @@ startup_project action=deploy projectId=proj-47f1efeddb82 machineId=mach-a711e14
 
 1. `curl -I http://101.200.189.184/clouddesk/` 返回 200。
 2. `curl http://101.200.189.184/clouddesk-api/health` 里 `llm.configured=true`。
-3. 打开工作台，跑 `selftest.html` 全通过。
+3. 本地跑 `selftest.html` 与 `node tests/*.test.js` 全通过；线上不部署 selftest。
 4. 报价引擎「上传客户诉求」能走大模型（服务器版同源 HTTP，不会被 https 拦截）。
+
+## 正式数据边界
+
+- 正式初始状态是空的：没有客户、报价、线索、内容台账和动作留痕；`seed.js` 不再包含演示客户，首次打开从 `empty()` 起。
+- 演示夹具在 `demo.js`，只由 `selftest.html` 和单测加载；**不要**在正式页面引用 `demo.js`。
+- 报价知识库 `kb-cvm-prices.js/json`、`kb.js`、`topics-pool.js` 是线上真实数据，不要删除。
+- 旧浏览器里残留的演示记录（c1–c10 / q1–q5 / l1–l5 / ct1–ct3 / a1–a8）会在 `Store.load()` 时由 `cleanDemo()` 自动清掉，保留真实记录。
+
+## 部署后清理静态目录
+
+`startup_project deploy` 会整目录上传；部署后把开发/测试文件从线上目录移除：
+
+```bash
+ssh root@101.200.189.184 'cd /srv/startup-studio/apps/clouddesk/current && rm -rf demo.js selftest.html selftest.js tests tools topics bridge'
+```
+
+`DEPLOY.md`、`topics-pool.js`、`kb*` 保留。

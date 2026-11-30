@@ -3,6 +3,12 @@
   'use strict';
   var E = root.CloudDeskEngine;
   var KEY = 'clouddesk.state.v1';
+  var DEMO_CUSTOMER_IDS = { c1: 1, c2: 1, c3: 1, c4: 1, c5: 1, c6: 1, c7: 1, c8: 1, c9: 1, c10: 1 };
+  var DEMO_QUOTE_IDS = { q1: 1, q2: 1, q3: 1, q4: 1, q5: 1 };
+  var DEMO_LEAD_IDS = { l1: 1, l2: 1, l3: 1, l4: 1, l5: 1 };
+  var DEMO_CONTENT_IDS = { ct1: 1, ct2: 1, ct3: 1 };
+  var DEMO_AUDIT_IDS = { a1: 1, a2: 1, a3: 1, a4: 1, a5: 1, a6: 1, a7: 1, a8: 1 };
+  var DEMO_NAMES = ['杭州云启数字科技有限公司', '苏州智造云信息技术有限公司', '宁波甬商物流股份有限公司', '上海澄明教育科技有限公司', '合肥星轨网络科技有限公司', '南京云帆软件有限公司', '无锡衡远制造有限公司', '上海栈桥信息技术有限公司', '杭州岚图网络科技有限公司', '绍兴锦程纺织有限公司'];
 
   function uid(p) {
     return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -27,11 +33,12 @@
           var parsed = JSON.parse(raw);
           if (parsed && parsed.version === 1 && Array.isArray(parsed.customers) && Array.isArray(parsed.quotes)) {
             this.state = this.repair(parsed);
+            if (this.cleanDemo(this.state)) this.save();
             return this.state;
           }
         } catch (e) { /* fall through to seed */ }
       }
-      this.state = this.repair(root.CloudDeskSeed.build());
+      this.state = this.repair((root.CloudDeskSeed.empty || root.CloudDeskSeed.build)());
       this.save();
       return this.state;
     },
@@ -47,7 +54,7 @@
       s.content.ledger = arr(s.content.ledger);
       s.content.plan = arr(s.content.plan);
       s.content.pool = arr(s.content.pool);
-      s.settings = s.settings || root.CloudDeskSeed.build().settings;
+      s.settings = s.settings || (root.CloudDeskSeed.empty ? root.CloudDeskSeed.empty().settings : root.CloudDeskSeed.build().settings);
       s.seq = s.seq || { quote: 1030, customer: s.customers.length, lead: s.leads.length };
       return s;
     },
@@ -58,13 +65,65 @@
     },
 
     reset: function () {
-      this.state = this.repair(root.CloudDeskSeed.build());
+      this.state = this.repair((root.CloudDeskSeed.empty || root.CloudDeskSeed.build)());
       this.save();
       return this.state;
     },
 
     resetDemo: function () {
       return this.reset();
+    },
+
+    loadDemo: function () {
+      if (!root.CloudDeskDemo || typeof root.CloudDeskDemo.build !== 'function') throw new Error('演示夹具未加载');
+      this.state = this.repair(root.CloudDeskDemo.build());
+      this.save();
+      return this.state;
+    },
+
+    /* 清理旧版本演示数据；只删已知演示 ID/名称，保留真实客户与报价 */
+    cleanDemo: function (s) {
+      var changed = false;
+      var removed = {};
+      var mark = function (id) { if (id) removed[id] = 1; };
+      s.customers = arr(s.customers).filter(function (c) {
+        if (DEMO_CUSTOMER_IDS[c.id] || DEMO_NAMES.indexOf(c.name) >= 0) { mark(c.id); changed = true; return false; }
+        return true;
+      });
+      s.quotes = arr(s.quotes).filter(function (q) {
+        if (DEMO_QUOTE_IDS[q.id] || removed[q.customerId] || DEMO_NAMES.indexOf(q.customerName) >= 0) { mark(q.id); changed = true; return false; }
+        return true;
+      });
+      s.leads = arr(s.leads).filter(function (l) {
+        if (DEMO_LEAD_IDS[l.id] || DEMO_NAMES.indexOf(l.company) >= 0) { mark(l.id); changed = true; return false; }
+        return true;
+      });
+      s.reports = arr(s.reports).filter(function (r) {
+        if (removed[r.customerId] || DEMO_NAMES.indexOf(r.customerName) >= 0) { changed = true; return false; }
+        return true;
+      });
+      if (s.content) {
+        s.content.ledger = arr(s.content.ledger).filter(function (x) {
+          if (DEMO_CONTENT_IDS[x.id]) { changed = true; return false; }
+          return true;
+        });
+      }
+      s.audit = arr(s.audit).filter(function (a) {
+        if (DEMO_AUDIT_IDS[a.id] || removed[a.ref]) { changed = true; return false; }
+        return true;
+      });
+      if (s.settings) {
+        if (s.settings.company === '云启渠道（杭州）有限公司') { s.settings.company = '云渠道商'; changed = true; }
+        if (s.settings.shortName === '云启渠道') { s.settings.shortName = '云渠道商'; changed = true; }
+        if (s.settings.approver === '张明远') { s.settings.approver = ''; changed = true; }
+      }
+      if (changed) {
+        s.seq = s.seq || { quote: 1034, customer: 0, lead: 0 };
+        s.seq.customer = 0;
+        s.seq.lead = 0;
+        s.seq.quote = Math.max(1034, Number(s.seq.quote) || 0);
+      }
+      return changed;
     },
 
     exportJSON: function () {
@@ -75,6 +134,7 @@
       var parsed = JSON.parse(text);
       if (!parsed || !Array.isArray(parsed.customers) || !Array.isArray(parsed.quotes)) throw new Error('文件不是 CloudDesk 数据（缺少 customers / quotes）');
       this.state = this.repair(parsed);
+      this.cleanDemo(this.state);
       this.state.version = 1;
       this.save();
       return this.state;

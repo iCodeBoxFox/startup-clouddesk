@@ -13,6 +13,7 @@ globalThis.localStorage = {
 };
 globalThis.CloudDeskEngine = require('../engine.js');
 require('../seed.js');
+require('../demo.js');
 require('../store.js');
 const E = globalThis.CloudDeskEngine;
 const Store = globalThis.CloudDeskStore;
@@ -25,7 +26,7 @@ function test(name, fn) {
 }
 const near = (a, b, eps = 0.01) => Math.abs(a - b) <= eps;
 
-Store.load();
+Store.loadDemo();
 const c1 = Store.customer('c1');
 const c2 = Store.customer('c2');
 const c3 = Store.customer('c3');

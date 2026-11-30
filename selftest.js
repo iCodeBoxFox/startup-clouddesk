@@ -163,7 +163,7 @@
     try {
       try { localStorage.removeItem(Store.KEY); } catch (e) { /* ignore */ }
       Store.state = null;
-      Store.load();
+      Store.loadDemo();
       flows = [flowQuote(), flowRenewal(), flowLead(), flowContent(), flowContentPlan(), flowTopicPool(), flowReport()];
     } finally {
       try {

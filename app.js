@@ -215,7 +215,7 @@
     if (bp) { bp.textContent = pending; bp.hidden = pending === 0; }
     if (br) { br.textContent = due; br.hidden = due === 0; }
     var ws = $('#wsName');
-    if (ws && st.settings) ws.textContent = (st.settings.shortName || '云启渠道') + ' · 杭州';
+    if (ws && st.settings) ws.textContent = (st.settings.shortName || '云渠道商');
   }
 
   /* ---------------- 本机能力服务（抓取 / 大模型 / 真实发布） ---------------- */
@@ -377,9 +377,9 @@
   };
   CD.actions['quick-to-quote'] = function () {
     draft = {
-      customerName: '杭州云启数字科技有限公司',
-      product: '腾讯云 CVM 包年 · 40 台',
-      seats: 40,
+      customerName: '',
+      product: '',
+      seats: 0,
       listAmount: quick.listAmount,
       unitCost: quick.unitCost,
       discount: 1,
@@ -390,7 +390,9 @@
       capitalRate: Store.state.settings.capitalRate,
       deliveryCost: 0,
       targetMargin: quick.targetMargin,
-      note: ''
+      note: '',
+      kbRef: null,
+      reqRef: null
     };
     navigate('#/quote');
   };
@@ -552,18 +554,18 @@
   function defaultDraft() {
     var s = Store.state.settings;
     return {
-      customerName: '杭州云启数字科技有限公司',
-      product: '腾讯云 CVM 包年 · 40 台',
-      seats: 40,
-      listAmount: 228000,
-      unitCost: 158000,
-      discount: 0.86,
+      customerName: '',
+      product: '',
+      seats: 0,
+      listAmount: 0,
+      unitCost: 0,
+      discount: 1,
       vatRate: s.vatRate,
       rebateRate: s.rebateRate,
       prepayRatio: s.prepayRatio,
       paymentDays: s.paymentDays,
       capitalRate: s.capitalRate,
-      deliveryCost: 3000,
+      deliveryCost: 0,
       targetMargin: s.targetMargin,
       note: '',
       kbRef: null,
