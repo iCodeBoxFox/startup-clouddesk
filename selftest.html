@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>主流程自测 · CloudDesk</title>
+<meta name="dsh-design" content="web">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="styles.css">
+<style>
+  body { background: var(--bg); }
+  .self-top { background: var(--navy); color: #fff; padding: 26px 0 22px; }
+  .self-wrap { width: min(1180px, calc(100% - 40px)); margin: 0 auto; }
+  .self-top .row { justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .self-kicker { font-size: 12px; letter-spacing: .1em; color: #93a7d8; margin-bottom: 6px; }
+  .self-top h1 { font-size: 26px; letter-spacing: -.02em; }
+  .self-top p { color: #b9c5d9; font-size: 13px; margin-top: 6px; max-width: 62ch; line-height: 1.7; }
+  .self-top .btn-light { flex: 0 0 auto; }
+  .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: -18px; position: relative; z-index: 1; }
+  .sum-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; box-shadow: var(--shadow-2); }
+  .sum-card span { display: block; font-size: 12px; color: var(--muted); }
+  .sum-card strong { display: block; font-size: 26px; font-variant-numeric: tabular-nums; margin-top: 3px; line-height: 1.2; }
+  .sum-card.ok strong { color: var(--ok); }
+  .sum-card.bad strong { color: var(--danger); }
+  .self-body { padding: 22px 0 60px; }
+  .flow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .flow { background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-1); overflow: hidden; }
+  .flow-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 15px 18px; border-bottom: 1px solid var(--line-soft); }
+  .flow-head h2 { font-size: 14px; }
+  .flow-head .sub { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+  .flow-body { padding: 16px 18px 18px; }
+  .node { position: relative; padding: 0 0 16px 26px; }
+  .node:last-child { padding-bottom: 0; }
+  .node::before { content: ""; position: absolute; left: 5px; top: 15px; bottom: -1px; width: 1px; background: var(--line); }
+  .node:last-child::before { display: none; }
+  .node .dot { position: absolute; left: 0; top: 4px; width: 11px; height: 11px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line-strong); }
+  .node.pass .dot { background: var(--ok); border-color: var(--ok); }
+  .node.fail .dot { background: var(--danger); border-color: var(--danger); }
+  .node .label { font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 6px; }
+  .node .label .tag { font-weight: 400; }
+  .node .detail { font-size: 12px; color: var(--muted); line-height: 1.65; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .node .detail code { font-family: var(--font-mono); font-size: 12px; background: var(--surface-3); padding: 1px 4px; border-radius: 3px; color: var(--ink-2); }
+  .flow-fail { margin: 0 18px 16px; padding: 10px 12px; border-radius: 7px; background: var(--danger-soft); border: 1px solid var(--danger-line); color: var(--danger); font-size: 12px; line-height: 1.6; font-family: var(--font-mono); }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 14px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; }
+  .legend i.bad { background: var(--danger); }
+  .foot-note { margin-top: 18px; font-size: 12px; color: var(--muted); line-height: 1.7; }
+  .foot-note code { font-family: var(--font-mono); background: var(--surface-3); padding: 1px 5px; border-radius: 3px; }
+  @media (max-width: 900px) { .flow-grid { grid-template-columns: 1fr; } .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 560px) { .summary { grid-template-columns: 1fr; } .self-top .row { flex-direction: column; } .self-top h1 { font-size: 20px; } }
+</style>
+</head>
+<body>
+<header class="self-top">
+  <div class="self-wrap">
+    <div class="row">
+      <div>
+        <div class="self-kicker">CLOUDDESK · SELF TEST</div>
+        <h1>主流程端到端自测</h1>
+        <p>用真实数据仓库跑一遍报价、G1 审批、续费、线索、内容与报告，保留每一步的状态迁移、门禁记录与产物 ID。页面上绿色即通，红色标出断点。跑完自动恢复你工作台里的数据。</p>
+      </div>
+      <div class="row" style="gap:8px">
+        <a class="btn btn-ghost-light" href="index.html">回到工作台</a>
+        <button class="btn btn-light" type="button" id="rerun">重新运行</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="self-body">
+  <div class="self-wrap">
+    <section class="summary" id="summary" aria-live="polite"></section>
+    <div class="flow-grid mt-4" id="flows"></div>
+    <div class="legend">
+      <span><i></i> 通过</span>
+      <span><i class="bad"></i> 失败</span>
+      <span>数据节点保留在每一步的下方，可直接对照状态与字段</span>
+    </div>
+    <p class="foot-note">本页会临时清空并重建 localStorage 里的 CloudDesk 数据，测试结束（含失败）后恢复原数据。引擎单测：<code>node tests/engine.test.js</code>（14 条，覆盖底价反推、返佣、资金占用、三档与失效状态）。</p>
+  </div>
+</main>
+
+<script src="engine.js"></script>
+<script src="seed.js"></script>
+<script src="store.js"></script>
+<script src="selftest.js"></script>
+</body>
+</html>

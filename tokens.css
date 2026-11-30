@@ -1,0 +1,95 @@
+/* CloudDesk design tokens · 专业科技（冷灰蓝 / 信息密 / 数字清楚） */
+:root {
+  /* surfaces */
+  --bg: #f5f7fb;
+  --bg-deep: #eef2f9;
+  --surface: #ffffff;
+  --surface-2: #fafbfd;
+  --surface-3: #f1f5fb;
+  --line: #e2e8f0;
+  --line-soft: #edf1f7;
+  --line-strong: #cbd5e1;
+
+  /* text */
+  --ink: #0f172a;
+  --ink-2: #1e2a41;
+  --muted: #55657d;
+  --muted-2: #6b7a92;
+  --inverse: #ffffff;
+
+  /* brand */
+  --primary: #2457f5;
+  --primary-hover: #1b46cc;
+  --primary-press: #163aa8;
+  --primary-soft: #eaf0ff;
+  --primary-soft-2: #f4f7ff;
+  --primary-ink: #ffffff;
+  --accent: #0f8f8e;
+  --accent-soft: #e6f5f4;
+  --accent-ink: #0a6a69;
+
+  /* status */
+  --ok: #0b7a4b;
+  --ok-soft: #e8f7f0;
+  --warn: #96530c;
+  --warn-soft: #fff6e8;
+  --warn-line: #f3d9b0;
+  --danger: #b42318;
+  --danger-soft: #fef0ee;
+  --danger-line: #f4cfca;
+  --info: #1f5fa8;
+  --info-soft: #edf5ff;
+
+  /* navy sidebar / hero */
+  --navy: #0b1220;
+  --navy-2: #131e33;
+  --navy-3: #1b2842;
+  --navy-line: #26334c;
+  --navy-text: #c8d2e4;
+  --navy-muted: #8a9ab5;
+  --navy-accent: #7e9bff;
+
+  /* type */
+  --font-sans: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --fs-11: 12px;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-20: 20px;
+  --fs-26: 26px;
+  --fs-34: 34px;
+  --lh-tight: 1.2;
+  --lh-body: 1.65;
+
+  /* shape */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-pill: 999px;
+
+  /* spacing */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+
+  /* elevation */
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, .06);
+  --shadow-2: 0 1px 3px rgba(15, 23, 42, .08), 0 8px 20px -12px rgba(15, 23, 42, .14);
+  --shadow-3: 0 20px 50px -18px rgba(15, 23, 42, .28);
+  --shadow-hero: 0 30px 70px -40px rgba(11, 18, 32, .7);
+
+  /* layout */
+  --sidebar-w: 236px;
+  --topbar-h: 76px;
+  --content-max: 1320px;
+
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
