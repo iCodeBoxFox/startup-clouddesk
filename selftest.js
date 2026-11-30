@@ -99,6 +99,23 @@
     });
   }
 
+  function flowContentPlan() {
+    return makeFlow('content-plan', '每日计划 → 生成 → 发布状态', '7 天计划、平台轮换、换主题与发布回写', function (t) {
+      var rows = Store.ensureContentPlan(7);
+      t.step('生成未来 7 天计划', '首日 ' + rows[0].date + ' · 末日 ' + rows[6].date, rows.length === 7 && rows[0].date === E.todayISO() && E.daysBetween(rows[0].date, rows[6].date) === 6);
+      var plats = rows.map(function (r) { return r.platform; });
+      t.step('平台按天轮换', plats.join(' / '), ['bilibili', 'douyin', 'xhs', 'channels'].every(function (p) { return plats.indexOf(p) >= 0; }));
+      var first = rows[0];
+      var before = first.topic;
+      var changed = Store.shufflePlanTopic(first.id);
+      t.step('换一个主题', before + ' → ' + changed.topic, !!changed && changed.topic !== before);
+      Store.markPlanGenerated(first.id, { id: 'pack_selftest_' + Date.now() });
+      t.step('生成后计划状态', Store.planStatus(Store.planRow(first.id)) + ' · ' + first.id, Store.planStatus(Store.planRow(first.id)) === 'generated');
+      var pub = Store.publishContent({ platform: first.platform, topic: changed.topic, title: '自测计划发布', dedupeKey: E.todayISO() + '|' + first.platform + '|' + changed.topic.toLowerCase() });
+      t.step('发布回写计划状态', pub.ok ? '台账写入 · ' + Store.planStatus(Store.planRow(first.id)) : pub.reason, pub.ok === true && Store.planStatus(Store.planRow(first.id)) === 'published');
+    });
+  }
+
   function flowReport() {
     return makeFlow('report', '诊断报告 → 12 章入库', '报告生成后保留章节、指标与 HTML 产物', function (t) {
       var chapters = [];
@@ -124,7 +141,7 @@
       try { localStorage.removeItem(Store.KEY); } catch (e) { /* ignore */ }
       Store.state = null;
       Store.load();
-      flows = [flowQuote(), flowRenewal(), flowLead(), flowContent(), flowReport()];
+      flows = [flowQuote(), flowRenewal(), flowLead(), flowContent(), flowContentPlan(), flowReport()];
     } finally {
       try {
         if (backup == null) localStorage.removeItem(Store.KEY);
