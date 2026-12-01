@@ -45,7 +45,7 @@ ssh root@101.200.189.184 'cd /srv/startup-studio/apps/clouddesk/current && rm -r
 
 报价引擎「AI 报价」= 大模型拆需求 + 报价知识库定价：
 
-1. 前端调用 `POST /clouddesk-api/quote`，nginx 把 `/clouddesk-api/` 反代到 `127.0.0.1:4318`（配置在 `/etc/nginx/startup-studio.d/clouddesk.conf`）。
+1. 前端调用 `POST /clouddesk-api/quote`，nginx 把 `/clouddesk-api/` 反代到 `127.0.0.1:4318`（配置在 `/etc/nginx/startup-studio.d/10-clouddesk-api.conf`，单独放一个文件，因为 `startup_project deploy` 会重写 `clouddesk.conf`）。
 2. 服务端文件：`/srv/clouddesk-api/server.mjs`、`quote-core.mjs`、`prompts/quote.md`、`kb-services.json`、`kb-cvm-prices.json`。
 3. 更新接口或 Skill：
 
@@ -58,3 +58,15 @@ ssh root@101.200.189.184 'systemctl restart clouddesk-api'
 
 4. 价格只来自知识库：`kb-services.json` 里 `price=null` 的物料在报价里标「待核价」，不会猜价；改价目后重启服务或等 60 秒缓存过期。
 5. 推理型模型（deepseek-flash）会先花 token 思考，`/quote` 的 `max_tokens` 给到 16000；给少了 `content` 会是空串。
+
+
+## 部署已知问题（2026-12-01）
+
+`startup_project deploy` 有两次把 `current` 软链指向了并不存在的 `releases/<新版本>`，健康检查 500
+（nginx `rewrite or internal redirection cycle`）。恢复：
+
+```bash
+ssh root@101.200.189.184 'cd /srv/startup-studio/apps/clouddesk && ls releases/ && ln -sfn releases/<存在的版本> current && curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1/clouddesk/'
+```
+
+确认 200 后，再把本次改动同步进该 release（`rsync` 或 `scp` 改动文件），避免整站再次 500。
