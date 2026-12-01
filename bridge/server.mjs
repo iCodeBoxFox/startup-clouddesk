@@ -192,6 +192,11 @@ function applyCors(req, res) {
   if (ALLOWED_ORIGINS.indexOf('*') >= 0 || ALLOWED_ORIGINS.indexOf(origin) >= 0) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,x-clouddesk-token');
+    /* 线上页面（公网 IP）调本机 127.0.0.1 的能力服务时，Chrome 的 Private Network Access
+       会先发带 Access-Control-Request-Private-Network 的预检；不回这个头就会被浏览器拦掉 */
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
 }
 function dailyGenerateOk() {
@@ -583,6 +588,87 @@ const LOGIN_URLS = {
   douyin: 'https://creator.douyin.com/',
   channels: 'https://channels.weixin.qq.com/login.html'
 };
+const LOGIN_HOSTS = {
+  xhs: 'creator.xiaohongshu.com',
+  bilibili: 'passport.bilibili.com',
+  douyin: 'creator.douyin.com',
+  channels: 'channels.weixin.qq.com'
+};
+/* 登录态判定用的 Cookie 名（各平台登录后才会出现） */
+const AUTH_COOKIES = {
+  douyin: ['sessionid', 'sessionid_ss', 'sid_tt'],
+  xhs: ['web_session'],
+  bilibili: ['SESSDATA'],
+  channels: ['sessionid', 'wxuin']
+};
+async function sessionLoggedIn(cdp, platform) {
+  const names = AUTH_COOKIES[platform];
+  if (!names) return null;
+  try { await cdp.cmd('Network.enable'); } catch (e) {}
+  let cookies = [];
+  try { const r = await cdp.cmd('Network.getCookies', {}); cookies = (r && r.cookies) || []; } catch (e) { return null; }
+  const hit = cookies.filter((c) => names.indexOf(c.name) >= 0 && String(c.value || '').length > 4);
+  return hit.length > 0;
+}
+/* 登录页是 SPA：二维码要等几秒才渲染，而且可能晚于页面截图；直接取二维码图片本身最稳 */
+async function findQr(cdp) {
+  const r = await cdp.cmd('Runtime.evaluate', {
+    expression: `(function(){
+      function vis(e){ return !!(e && e.offsetWidth > 110 && e.offsetHeight > 110); }
+      function square(b){ return Math.abs(b.width - b.height) < 12 && b.width >= 110 && b.width <= 420; }
+      var cands = [].slice.call(document.querySelectorAll('img,canvas'));
+      for (var i = 0; i < cands.length; i++) {
+        var e = cands[i];
+        if (!vis(e)) continue;
+        var b = e.getBoundingClientRect();
+        if (!square(b)) continue;
+        if (e.tagName === 'IMG' && /^data:image\/(png|jpeg|webp)/.test(e.src || '')) {
+          return { kind: 'img', src: e.src, x: b.left, y: b.top, w: b.width, h: b.height };
+        }
+        if (e.tagName === 'CANVAS') {
+          e.scrollIntoView({ block: 'center' });
+          var r2 = e.getBoundingClientRect();
+          return { kind: 'canvas', x: r2.left, y: r2.top, w: r2.width, h: r2.height };
+        }
+      }
+      return null;
+    })()`, returnByValue: true
+  }, 60000);
+  return (r && r.result && r.result.value) || null;
+}
+async function openLoginPanel(cdp) {
+  await cdp.cmd('Runtime.evaluate', {
+    expression: `(function(){
+      function vis(e){ return !!(e && e.offsetWidth && e.offsetHeight); }
+      var els = [].slice.call(document.querySelectorAll('button,div[role=button],span,a,div'));
+      var hit = els.filter(function(e){
+        var t = (e.innerText || '').trim();
+        return (t === '登录' || t === '立即登录' || t === '扫码登录') && vis(e) && e.children.length < 3;
+      });
+      if (hit.length) { hit[0].click(); return true; }
+      return false;
+    })()`, returnByValue: true
+  });
+}
+async function waitForQr(cdp, timeoutMs) {
+  const started = Date.now();
+  let clicked = false;
+  while (Date.now() - started < timeoutMs) {
+    const q = await findQr(cdp);
+    if (q) return q;
+    /* 页面本身没露出登录区时才去点「登录」；二维码渲染慢是正常的，别乱点表单按钮 */
+    if (!clicked && Date.now() - started > 8000) {
+      clicked = true;
+      const r = await cdp.cmd('Runtime.evaluate', {
+        expression: `(function(){ var t=document.body.innerText||''; return /扫码登录|验证码登录|密码登录/.test(t); })()`,
+        returnByValue: true
+      });
+      if (!(r && r.result && r.result.value)) await openLoginPanel(cdp);
+    }
+    await new Promise((res) => setTimeout(res, 1000));
+  }
+  return null;
+}
 async function loginShot(platform) {
   const loginUrl = LOGIN_URLS[platform];
   if (!loginUrl) { const e = new Error('未知平台：' + platform); e.code = 'UNKNOWN_PLATFORM'; throw e; }
@@ -594,19 +680,81 @@ async function loginShot(platform) {
   try {
     await cdp.cmd('Page.enable');
     await cdp.cmd('Runtime.enable');
+    /* 登录页有大量装饰动画（canvas 粒子），在低配服务器上会把主线程占满导致 CDP 超时；把 rAF 降到 ~3fps */
+    try {
+      await cdp.cmd('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(function(){
+          var raf = window.requestAnimationFrame;
+          window.requestAnimationFrame = function (cb) { return setTimeout(function () { cb(performance.now()); }, 300); };
+          window.cancelAnimationFrame = function (id) { return clearTimeout(id); };
+        })();`
+      });
+    } catch (e) {}
+    /* 页面已经停在对应平台且有二维码时直接复用：服务器渲染一次要 2 分钟，别每次都重来 */
+    const host = LOGIN_HOSTS[platform] || '';
+    const here = await cdp.cmd('Runtime.evaluate', { expression: 'location.href', returnByValue: true }).catch(() => null);
+    const hereUrl = (here && here.result && here.result.value) || '';
+    if (host && hereUrl.indexOf(host) >= 0) {
+      const existing = await findQr(cdp).catch(() => null);
+      if (existing) {
+        const eInfo = await cdp.cmd('Runtime.evaluate', { expression: '({url: location.href, title: document.title})', returnByValue: true });
+        const ev = (eInfo && eInfo.result && eInfo.result.value) || {};
+        const shot0 = await cdp.cmd('Page.captureScreenshot', { format: 'png' });
+        const logged0 = await sessionLoggedIn(cdp, platform);
+        return {
+          ok: true, platform, loginUrl, currentUrl: ev.url || hereUrl, title: ev.title || '',
+          loggedIn: !!logged0,
+          qr: existing.kind === 'img' ? existing.src : 'data:image/png;base64,' + (await cdp.cmd('Page.captureScreenshot', { format: 'png', clip: { x: Math.max(0, existing.x - 14), y: Math.max(0, existing.y - 14), width: existing.w + 28, height: existing.h + 28, scale: 3 } })).data,
+          image: 'data:image/png;base64,' + shot0.data,
+          at: new Date().toISOString(),
+          message: '复用服务端 Chrome 当前登录页上的二维码。'
+        };
+      }
+    }
+    /* 低配服务器上登录页的 canvas 粒子很吃内存，缩小视口能明显加快二维码渲染 */
+    try { await cdp.cmd('Emulation.setDeviceMetricsOverride', { width: 720, height: 900, deviceScaleFactor: 1, mobile: false }); } catch (e) {}
+    /* 先回空白页再进登录页，避免同源 SPA 复用发布页的旧状态 */
+    await cdp.cmd('Page.navigate', { url: 'about:blank' });
+    await new Promise((r) => setTimeout(r, 300));
     await cdp.cmd('Page.navigate', { url: loginUrl });
     await cdp.waitLoad(15000);
     try { await cdp.cmd('Page.stopLoading'); } catch (e) {}
-    await new Promise((r) => setTimeout(r, platform === 'xhs' ? 4000 : 3000));
+    await new Promise((r) => setTimeout(r, 2000));
+    const qr = await waitForQr(cdp, 200000);
     const info = await cdp.cmd('Runtime.evaluate', { expression: '({url: location.href, title: document.title})', returnByValue: true });
     const shot = await cdp.cmd('Page.captureScreenshot', { format: 'png' });
+    try { await cdp.cmd('Emulation.clearDeviceMetricsOverride'); } catch (e) {}
+    let qrImage = '';
+    if (qr && qr.kind === 'img') qrImage = qr.src;
+    else if (qr) {
+      const clip = { x: Math.max(0, qr.x - 14), y: Math.max(0, qr.y - 14), width: qr.w + 28, height: qr.h + 28, scale: 3 };
+      const qshot = await cdp.cmd('Page.captureScreenshot', { format: 'png', clip });
+      qrImage = 'data:image/png;base64,' + qshot.data;
+    }
     const v = (info && info.result && info.result.value) || {};
+    const logged = await sessionLoggedIn(cdp, platform);
     return {
       ok: true, platform, loginUrl, currentUrl: v.url || loginUrl, title: v.title || '',
+      loggedIn: !!logged,
+      qr: qrImage,
       image: 'data:image/png;base64,' + shot.data,
       at: new Date().toISOString(),
-      message: '已截取平台登录页；用手机扫码登录，登录态会保存在服务端 Chrome。'
+      message: logged
+        ? '服务端 Chrome 已有 ' + platform + ' 登录态，可以直接发布。'
+        : qrImage
+          ? '已截取服务端浏览器的登录二维码：用手机扫码，登录态会保存在服务器。'
+          : '已截取登录页，但没找到二维码（服务器浏览器资源有限，渲染很慢）。点「刷新二维码」重试，或在本机运行 node bridge/server.mjs 后把能力服务地址改成本机，用你本机 Chrome 发布。'
     };
+  } finally { cdp.close(); }
+}
+async function loginStatus(platform) {
+  await ensureChrome();
+  const targets = await cdpTargets();
+  const target = targets.find((t) => t.type === 'page') || await cdpNew('about:blank');
+  const cdp = await cdpConnect(target.webSocketDebuggerUrl);
+  try {
+    const loggedIn = await sessionLoggedIn(cdp, platform);
+    return { ok: true, platform, loggedIn: !!loggedIn };
   } finally { cdp.close(); }
 }
 
@@ -667,12 +815,12 @@ function cdpConnect(wsUrl) {
     let seq = 0;
     const loadWaiters = [];
     const api = {
-      cmd(method, params) {
+      cmd(method, params, timeoutMs) {
         return new Promise((res, rej) => {
           const id = ++seq;
           pending.set(id, { res, rej });
           ws.send(JSON.stringify({ id, method, params: params || {} }));
-          setTimeout(() => { if (pending.has(id)) { pending.delete(id); rej(new Error('CDP 超时：' + method)); } }, 35000);
+          setTimeout(() => { if (pending.has(id)) { pending.delete(id); rej(new Error('CDP 超时：' + method)); } }, timeoutMs || 35000);
         });
       },
       waitLoad(timeout = 25000) {
@@ -902,39 +1050,44 @@ async function publish(input) {
     try {
       await cdp.cmd('Page.enable');
       await cdp.cmd('Runtime.enable');
-      await cdp.cmd('Page.navigate', { url: p.url });
-      await cdp.waitLoad(15000);
-      try { await cdp.cmd('Page.stopLoading'); } catch (e) {}
-      await new Promise((r) => setTimeout(r, /^mock/.test(key) ? 500 : 3000));
-      /* 平台是 SPA：登录墙/上传控件可能 3 秒后才渲染，等到有明确信号再判断归属 */
-      loginProbe = await waitPageReady(cdp, 12000);
-      needsLogin = !!(loginProbe.login && !loginProbe.files && !loginProbe.editor);
-      /* 图文平台：先配一张封面图并上传，标题正文的输入框才会出现（不再要求视频） */
-      if (p.needsMedia && !needsLogin) {
-        cover = await renderCover({
-          key, title, body, topic: String(input.topic || ''),
-          points: Array.isArray(input.points) ? input.points : [], platformName: p.name
-        });
-        uploaded = await uploadCover(cdp, cover.file);
-        if (uploaded) await waitEditor(cdp, 20000);
-      }
-      const res = await cdp.cmd('Runtime.evaluate', { expression: FILL_SCRIPT(title, body), returnByValue: true, awaitPromise: true });
-      const v = res && res.result && res.result.value;
-      if (v && v.okT && v.okB) filled = true;
-      verified = v || null;
-      /* 填不进去时再确认一次：有些平台的登录墙是上传动作之后才跳出来的 */
-      if (!needsLogin && !filled) {
-        const late = await pageProbe(cdp);
-        if (late.login && !late.editor) { needsLogin = true; loginProbe = late; }
-      }
-      if (auto && filled && (!p.needsMedia || uploaded)) {
-        const clicked = await clickPublishButton(cdp);
-        verified = Object.assign({}, verified, { clicked });
-        if (clicked) {
-          await new Promise((r) => setTimeout(r, 2500));
-          const after = await pageProbe(cdp);
-          published = after.url !== p.url || /发布成功|提交成功|审核中|已发布|发表成功/.test(after.text || '');
-          verified = Object.assign({}, verified, { afterUrl: after.url });
+      /* 先看 Cookie：没登录直接返回，别白等 12 秒页面、也别生成封面图 */
+      if (AUTH_COOKIES[key] && (await sessionLoggedIn(cdp, key)) === false) {
+        needsLogin = true;
+      } else {
+        await cdp.cmd('Page.navigate', { url: p.url });
+        await cdp.waitLoad(15000);
+        try { await cdp.cmd('Page.stopLoading'); } catch (e) {}
+        await new Promise((r) => setTimeout(r, /^mock/.test(key) ? 500 : 3000));
+        /* 平台是 SPA：登录墙/上传控件可能 3 秒后才渲染，等到有明确信号再判断归属 */
+        loginProbe = await waitPageReady(cdp, 12000);
+        needsLogin = !!(loginProbe.login && !loginProbe.files && !loginProbe.editor);
+        /* 图文平台：先配一张封面图并上传，标题正文的输入框才会出现（不再要求视频） */
+        if (p.needsMedia && !needsLogin) {
+          cover = await renderCover({
+            key, title, body, topic: String(input.topic || ''),
+            points: Array.isArray(input.points) ? input.points : [], platformName: p.name
+          });
+          uploaded = await uploadCover(cdp, cover.file);
+          if (uploaded) await waitEditor(cdp, 20000);
+        }
+        const res = await cdp.cmd('Runtime.evaluate', { expression: FILL_SCRIPT(title, body), returnByValue: true, awaitPromise: true });
+        const v = res && res.result && res.result.value;
+        if (v && v.okT && v.okB) filled = true;
+        verified = v || null;
+        /* 填不进去时再确认一次：有些平台的登录墙是上传动作之后才跳出来的 */
+        if (!needsLogin && !filled) {
+          const late = await pageProbe(cdp);
+          if (late.login && !late.editor) { needsLogin = true; loginProbe = late; }
+        }
+        if (auto && filled && (!p.needsMedia || uploaded)) {
+          const clicked = await clickPublishButton(cdp);
+          verified = Object.assign({}, verified, { clicked });
+          if (clicked) {
+            await new Promise((r) => setTimeout(r, 2500));
+            const after = await pageProbe(cdp);
+            published = after.url !== p.url || /发布成功|提交成功|审核中|已发布|发表成功/.test(after.text || '');
+            verified = Object.assign({}, verified, { afterUrl: after.url });
+          }
         }
       }
     } finally { cdp.close(); }
@@ -1039,6 +1192,13 @@ document.getElementById('publish').addEventListener('click', function(){
       const body = await readBody(req);
       try { json(res, 200, await loginShot(String(body.platform || ''))); }
       catch (e) { json(res, 502, { ok: false, code: e.code || 'LOGIN_FAILED', message: e.message }); }
+      return;
+    }
+    if (route === '/login/status' && req.method === 'POST') {
+      if (!authorized(req)) { json(res, 401, { ok: false, code: 'UNAUTHORIZED', message: 'BRIDGE_TOKEN 不匹配' }); return; }
+      const body = await readBody(req);
+      try { json(res, 200, await loginStatus(String(body.platform || ''))); }
+      catch (e) { json(res, 502, { ok: false, code: e.code || 'LOGIN_STATUS_FAILED', message: e.message }); }
       return;
     }
     if (route === '/topics') {

@@ -1215,12 +1215,23 @@
   function loadLoginShot(platform) {
     var box = document.getElementById('loginBox');
     if (!box) return;
-    box.innerHTML = '<div class="content-empty">' + icon('refresh') + '<div>正在打开 ' + esc((Seed.platforms[platform] || {}).name) + ' 登录页，截取二维码…</div></div>';
-    CD.bridge.call('/login', { method: 'POST', timeout: 90000, body: { platform: platform } })
+    var p = Seed.platforms[platform] || { name: platform };
+    box.innerHTML = '<div class="content-empty">' + icon('refresh') + '<div>正在打开服务端 Chrome 的 ' + esc(p.name) + ' 登录页，等待二维码渲染…服务器渲染很慢，首次可能要 2–3 分钟，看到二维码再扫；二维码出来后点「刷新二维码」会直接复用。</div></div>';
+    CD.bridge.call('/login', { method: 'POST', timeout: 240000, body: { platform: platform } })
       .then(function (res) {
-        var p = Seed.platforms[platform] || { name: platform };
-        box.innerHTML = '<img class="login-shot" src="' + res.image + '" alt="' + esc(p.name) + ' 登录二维码">' +
-          '<p class="help" style="margin-top:8px">用手机扫码登录 <b>' + esc(p.name) + '</b>。登录完成后点「我已登录」。登录态保存在服务端 Chrome（~/.clouddesk/chrome-profile），不会返回给页面。</p>';
+        if (res.loggedIn) {
+          box.innerHTML = '<div class="risk-box risk-ok">' + icon('check') + '<div><b>服务端 Chrome 已登录 ' + esc(p.name) + '。</b>可以直接回台账点「重试发布」。</div></div>' +
+            '<p class="help" style="margin-top:8px">登录态保存在服务器 ~/.clouddesk/chrome-profile，重启服务也在；过期了再回来扫码。</p>';
+          return;
+        }
+        if (res.qr) {
+          box.innerHTML = '<div style="text-align:center"><img class="login-qr" src="' + res.qr + '" alt="' + esc(p.name) + ' 登录二维码"><p class="help" style="margin-top:10px">这是<b>服务器浏览器</b>的登录二维码，用手机里的 ' + esc(p.name) + ' App 扫它即可；扫码后点「我已登录」。</p></div>' +
+            '<details class="mt-2"><summary class="help">看看完整登录页</summary><img class="login-shot" src="' + res.image + '" alt="' + esc(p.name) + ' 登录页"></details>' +
+            '<p class="help">二维码约 60 秒失效；过期就点「刷新二维码」。登录态只存在服务器，不会返回给页面。</p>';
+          return;
+        }
+        box.innerHTML = '<div class="risk-box risk-warn">' + icon('alert') + '<div>' + esc(res.message || '没截到二维码') + '</div></div>' +
+          '<img class="login-shot" src="' + res.image + '" alt="' + esc(p.name) + ' 登录页">';
       })
       .catch(function (err) {
         box.innerHTML = '<div class="risk-box risk-danger">' + icon('alert') + '<div>登录页打开失败：' + esc(err.message) + '</div></div>';
@@ -1246,8 +1257,17 @@
 
   CD.actions['platform-login'] = function (el) { showLoginModal(el.getAttribute('data-platform')); };
   CD.actions['login-done'] = function (el) {
-    closeModal();
-    toast('登录态已保存在服务端；去内容页点「真实发布」即可');
+    var platform = el.getAttribute('data-platform');
+    CD.bridge.call('/login/status', { method: 'POST', timeout: 20000, body: { platform: platform } })
+      .then(function (res) {
+        if (res && res.loggedIn) {
+          closeModal();
+          toast('服务端 Chrome 已登录，登录态会保留；回台账点「重试发布」即可');
+        } else {
+          toast('还没检测到登录：扫码后等 2 秒再点「我已登录」', 'warn');
+        }
+      })
+      .catch(function (err) { toast('登录状态检查失败：' + err.message, 'err'); });
   };
 
   function showPublishResult(res, entry, v) {
@@ -1266,7 +1286,7 @@
         '<div><span>发件箱</span><strong class="mono" style="font-size:12px">' + esc(res.outbox || '—') + '</strong></div>' +
       '</div>' +
       (res.cover ? '<div class="mt-2"><div class="help">封面图（1080×1440，随正文一起上传）</div><img src="' + esc(res.cover) + '" alt="本次发布的封面图" style="width:100%;max-width:280px;border-radius:12px;border:1px solid var(--line);margin-top:8px"></div>' : '') +
-      (loginNeeded ? '<p class="help mt-2">先点下面的「先登录平台」扫码；登录后到台账点「重试发布」。</p>' : res.published ? '<p class="help mt-2">已点击发布；请回平台确认，没问题就到台账标「已发布」。</p>' : res.needsMedia ? '<p class="help mt-2">图文发布：封面图已自动生成并上传，不需要视频；若平台还要点发布，请手动确认。</p>' : (res.autoPublish && res.verified && res.verified.clicked) ? '<p class="help mt-2">已点击发布；请回平台确认是否接受，没反应就手动点。确认后回来点「标记已发布」。</p>' : '<p class="help mt-2">浏览器已经打开平台发布页；先扫码登录或补齐内容，再点平台的「发布」按钮。发布完成后回来点「标记已发布」。</p>') +
+      (loginNeeded ? '<p class="help mt-2">先点下面的「先登录平台」扫码；登录后到台账点「重试发布」。服务器只跑无头 Chrome、2 核 1G，登录页可能一直加载不出来——那就改用本机发布：本机运行 <code>node bridge/server.mjs</code>，把设置里的服务地址改成 <code>http://127.0.0.1:4318</code>，用本机 Chrome 登录后发布。</p>' : res.published ? '<p class="help mt-2">已点击发布；请回平台确认，没问题就到台账标「已发布」。</p>' : res.needsMedia ? '<p class="help mt-2">图文发布：封面图已自动生成并上传，不需要视频；若平台还要点发布，请手动确认。</p>' : (res.autoPublish && res.verified && res.verified.clicked) ? '<p class="help mt-2">已点击发布；请回平台确认是否接受，没反应就手动点。确认后回来点「标记已发布」。</p>' : '<p class="help mt-2">浏览器已经打开平台发布页；先扫码登录或补齐内容，再点平台的「发布」按钮。发布完成后回来点「标记已发布」。</p>') +
       (res.url ? '<p class="help">发布页：<a href="' + esc(res.url) + '" target="_blank" rel="noopener">' + esc(res.url) + '</a></p>' : '');
     var footer = '<button class="btn btn-ghost" type="button" data-action="close-modal">关闭</button>' +
       '<button class="btn btn-outline" type="button" data-action="copy-content" data-platform="' + v.key + '">' + icon('copy') + '复制文案</button>';
@@ -1645,7 +1665,11 @@
             '<div class="callout" style="align-items:flex-start">' + icon('shield') + '<div><b>服务端配置</b>' +
               '<p class="help" style="margin-top:6px">密钥存在服务器 <code>/srv/clouddesk-api/config.db</code>（SQLite，600），启动时生成 <code>/run/clouddesk-api.env</code>（600）。前端只拿 <code>configured / model / baseHost</code>，拿不到 key。</p>' +
               '<p class="help" style="margin-top:6px">发布用服务端 Chrome：第一次在下方登录平台，扫码一次后登录态保留在服务器。</p>' +
-              '<details style="margin-top:6px"><summary class="help" style="cursor:pointer">本机兜底（可选）</summary><pre class="cmd">node bridge/server.mjs</pre><p class="help">本机开发时才需要；线上站点默认连服务端。</p></details></div></div>' +
+              '<details style="margin-top:6px" open><summary class="help" style="cursor:pointer">服务器浏览器资源不足？改用本机发布（推荐）</summary>' +
+              '<p class="help" style="margin-top:6px">服务器只有无头 Chrome，2 核 1G 跑平台页面很吃力，二维码/发布经常超时。把能力服务跑在你本机：</p>' +
+              '<pre class="cmd">cd /Users/zhangzhimin/.dsh/startup-studio/products/clouddesk\nnode bridge/server.mjs</pre>' +
+              '<p class="help">会打开一个本机 Chrome 窗口：在里面登录一次抖音 / 小红书 / 视频号 / B站（登录态存本机 ~/.clouddesk/chrome-profile，重启也在）。回到本页把「服务地址」改成 <code>http://127.0.0.1:4318</code>，点「保存并检测」；之后台账发布用本机 Chrome，文案和封面图仍由本页生成、存本机。</p>' +
+              '<p class="help">本机服务只监听 127.0.0.1；公共网络下建议用 <code>BRIDGE_TOKEN=...</code> 启动，并把令牌填到上面。</p></details></div></div>' +
           '</div>' +
           bridgeDetailHTML() +
         '</div></div>' +

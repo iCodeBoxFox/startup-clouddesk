@@ -84,3 +84,12 @@ ssh root@101.200.189.184 'cd /srv/startup-studio/apps/clouddesk && ls releases/ 
 ```
 
 确认 200 后，再把本次改动同步进该 release（`rsync` 或 `scp` 改动文件），避免整站再次 500。
+
+## 发布：服务器浏览器 vs 本机（2026-12-02）
+
+服务器是 2 核 896MB（阿里云广州）。headless Chrome 打开抖音登录页要 2–3 分钟才渲染出二维码，CDP 也会超时；`/login` 会复用当前页面已渲染的二维码，但首次仍可能很慢。所以：
+
+- **推荐：能力服务跑在本机**（macOS）：`node bridge/server.mjs`（默认带界面，不设 `HEADLESS`）。在本机 Chrome 里正常登录抖音 / 小红书 / 视频号 / B站，工作台「规则与设置 → 服务地址」改成 `http://127.0.0.1:4318`，点「保存并检测」。之后台账发布用本机 Chrome，文案与封面图仍由页面生成。
+- 线上页面（公网 IP）调 `127.0.0.1` 会被 Chrome 的 Private Network Access 拦；本机服务已回 `Access-Control-Allow-Private-Network: true`。公网页面连本机服务时建议 `BRIDGE_TOKEN=...` 启动并把令牌填到设置里（本机服务默认只监听 127.0.0.1）。
+- Cookie 存在各自机器的 Chrome profile：服务器 `/root/.clouddesk/chrome-profile`，本机 `~/.clouddesk/chrome-profile`；重启服务和机器都在。登录态失效时重新登录一次即可。
+- 无人值守定时发布（关掉浏览器也能发）需要服务端发布队列 + 本机 worker（launchd 定时拉取文案/封面，发布后回写台账），当前版本未实现。
