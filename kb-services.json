@@ -40,50 +40,213 @@
     {
       "key": "cdb-mysql",
       "name": "云数据库 MySQL",
-      "spec": "云盘版双节点主备，2 核 8 GB，SSD 50 GB，北京",
+      "spec": "双节点主备，按「核数+内存」选规格，另加 SSD 存储",
       "unit": "套/年",
       "billing": "fixed",
       "period": "year",
-      "price": 5238.96,
+      "price": null,
       "purchase": 0.85,
-      "sourceUrl": "https://buy.cloud.tencent.com/price/cdb",
-      "capturedAt": "2026-12-01",
-      "priceNote": "含实例包年（8.3 折）与 50 GB SSD 存储年费",
-      "note": "实例 490 元/月、1 年 8.3 折 = 4880.40 元/年；存储 0.72 元/GB/月 × 50 GB × 12 × 0.83 ≈ 358.56 元",
-      "sourceTitle": "云数据库 MySQL 定价",
-      "sourceLocator": "云盘版 双节点 → 标准型 2核8000MB → 北京 → 包年（1 年 8.3 折）；存储 SSD 0.72 元/GB/月"
+      "sourceUrl": "https://buy.cloud.tencent.com/cdb",
+      "capturedAt": "2026-12-02",
+      "priceNote": "按规格表计价：实例月价 + 存储 0.72 元/GB/月，年付 8.3 折",
+      "note": "购买页（北京·双节点·云盘）可售规格表；2核8000MB 不可售，按内存优先匹配到 4核8000MB",
+      "sourceTitle": "云数据库 MySQL 购买页（北京·双节点·云盘）",
+      "sourceLocator": "购买页 → 地域北京 → 双节点 → 云盘版 → 规格表（元/月）；存储 0.72 元/GB/月；1 年 8.3 折",
+      "pricingModel": "spec-table",
+      "specs": [
+        {
+          "type": "通用型",
+          "cpu": 1,
+          "memGB": 1,
+          "priceMonth": 102
+        },
+        {
+          "type": "通用型",
+          "cpu": 1,
+          "memGB": 2,
+          "priceMonth": 204
+        },
+        {
+          "type": "经济型",
+          "cpu": 1,
+          "memGB": 2,
+          "priceMonth": 99
+        },
+        {
+          "type": "通用型",
+          "cpu": 2,
+          "memGB": 4,
+          "priceMonth": 408
+        },
+        {
+          "type": "经济型",
+          "cpu": 2,
+          "memGB": 4,
+          "priceMonth": 199
+        },
+        {
+          "type": "通用型",
+          "cpu": 4,
+          "memGB": 8,
+          "priceMonth": 816
+        },
+        {
+          "type": "经济型",
+          "cpu": 4,
+          "memGB": 8,
+          "priceMonth": 399
+        },
+        {
+          "type": "通用型",
+          "cpu": 4,
+          "memGB": 12,
+          "priceMonth": 1224
+        },
+        {
+          "type": "通用型",
+          "cpu": 4,
+          "memGB": 16,
+          "priceMonth": 1632
+        },
+        {
+          "type": "通用型",
+          "cpu": 8,
+          "memGB": 16,
+          "priceMonth": 1948
+        },
+        {
+          "type": "经济型",
+          "cpu": 8,
+          "memGB": 16,
+          "priceMonth": 799
+        },
+        {
+          "type": "通用型",
+          "cpu": 8,
+          "memGB": 32,
+          "priceMonth": 3264
+        },
+        {
+          "type": "独享型",
+          "cpu": 2,
+          "memGB": 16,
+          "priceMonth": 1600
+        },
+        {
+          "type": "独享型",
+          "cpu": 4,
+          "memGB": 16,
+          "priceMonth": 2032
+        },
+        {
+          "type": "独享型",
+          "cpu": 4,
+          "memGB": 24,
+          "priceMonth": 2535
+        },
+        {
+          "type": "独享型",
+          "cpu": 4,
+          "memGB": 32,
+          "priceMonth": 3035
+        },
+        {
+          "type": "独享型",
+          "cpu": 8,
+          "memGB": 32,
+          "priceMonth": 4030
+        },
+        {
+          "type": "独享型",
+          "cpu": 8,
+          "memGB": 48,
+          "priceMonth": 5016
+        },
+        {
+          "type": "独享型",
+          "cpu": 8,
+          "memGB": 64,
+          "priceMonth": 5995
+        }
+      ],
+      "storagePricePerGBMonth": 0.72,
+      "yearDiscount": 0.83
     },
     {
       "key": "cdb-postgres",
       "name": "云数据库 PostgreSQL",
-      "spec": "主实例双节点主备，2 核 4 GB，SSD 50 GB，北京",
+      "spec": "主实例双节点主备，按「核数+内存」选规格，另加 SSD 存储",
       "unit": "套/年",
       "billing": "fixed",
       "period": "year",
-      "price": 5328,
+      "price": null,
       "purchase": 0.85,
-      "sourceUrl": "https://buy.cloud.tencent.com/price/pgsql",
-      "capturedAt": "2026-12-01",
-      "priceNote": "实例 408 元/月 + SSD 50 GB 36 元/月，按 12 个月折算",
-      "note": "官方定价页只有月价，未套年付折扣；存储 0.72 元/GB/月",
-      "sourceTitle": "云数据库 PostgreSQL 定价",
-      "sourceLocator": "主实例包年包月价格 → 2core4GiB → 北京 408 元/月；存储 0.72 元/GB/月"
+      "sourceUrl": "https://buy.cloud.tencent.com/pgsql",
+      "capturedAt": "2026-12-02",
+      "priceNote": "按规格表计价：实例月价 + 存储 0.72 元/GB/月",
+      "note": "购买页（北京）规格表；未取到年付折扣，按 12 个月计",
+      "sourceTitle": "云数据库 PostgreSQL 购买页（北京）",
+      "sourceLocator": "购买页 → 地域北京 → 规格表（元/月）；存储 0.72 元/GB/月",
+      "pricingModel": "spec-table",
+      "specs": [
+        {
+          "type": "通用型",
+          "cpu": 1,
+          "memGB": 2,
+          "priceMonth": 204
+        },
+        {
+          "type": "通用型",
+          "cpu": 2,
+          "memGB": 4,
+          "priceMonth": 408
+        },
+        {
+          "type": "通用型",
+          "cpu": 2,
+          "memGB": 6,
+          "priceMonth": 612
+        },
+        {
+          "type": "通用型",
+          "cpu": 4,
+          "memGB": 8,
+          "priceMonth": 816
+        },
+        {
+          "type": "通用型",
+          "cpu": 4,
+          "memGB": 16,
+          "priceMonth": 1620
+        },
+        {
+          "type": "通用型",
+          "cpu": 6,
+          "memGB": 24,
+          "priceMonth": 2330
+        }
+      ],
+      "storagePricePerGBMonth": 0.72,
+      "yearDiscount": 1.0
     },
     {
       "key": "redis",
       "name": "云数据库 Redis",
-      "spec": "标准架构主从，按内存容量",
-      "unit": "套/月",
+      "spec": "标准架构，按内存容量（1主1副本）",
+      "unit": "套/年",
       "billing": "fixed",
-      "period": "month",
+      "period": "year",
       "price": null,
       "purchase": 0.85,
-      "sourceUrl": "https://cloud.tencent.com/document/product/239/30822",
-      "capturedAt": "2026-12-01",
-      "priceNote": "官方定价需在定价中心/控制台查，静态页无价目，需人工核价",
-      "note": "官方计费公式：单节点内存 × 单节点定价 × 节点数；北京 2 GB 主从单价需控制台核对",
-      "sourceTitle": "云数据库 Redis 计费概述",
-      "sourceLocator": "费用 = 单节点内存 × 单节点定价 × 节点数（北京 2GB 主从单价需控制台核对）"
+      "sourceUrl": "https://buy.cloud.tencent.com/redis",
+      "capturedAt": "2026-12-02",
+      "priceNote": "月价 = 内存GB × 38 元/GB/月 × 2 节点（购买页：2GB=152、4GB=304）",
+      "note": "购买页北京·标准架构实测 2GB=152 元/月、4GB=304 元/月",
+      "sourceTitle": "云数据库 Redis 购买页（北京·标准架构）",
+      "sourceLocator": "购买页 → 地域北京 → 标准架构 → 内存容量（2GB=152元/月，4GB=304元/月）",
+      "pricingModel": "per-gb",
+      "pricePerGBMonth": 38,
+      "nodes": 2
     },
     {
       "key": "vpc",

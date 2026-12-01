@@ -155,15 +155,48 @@ const root = path.join(__dirname, '..');
     assert.ok(cvm.sourceTitle.indexOf('CVM') >= 0, cvm.sourceTitle);
   });
 
+  test('中间件按规格表计价：MySQL 每节点 2核8G + 50GB → 4核8G(816/月) + 存储 + 8.3折', () => {
+    const priced = core.priceRequirement({
+      region: '北京', term: 'year',
+      items: [{ itemId: 'L1', name: '托管 MySQL', spec: '主备高可用，每节点 2 核 8 GB，业务可用 SSD 存储 50 GB', quantity: 1, unit: '套' }],
+      mapping: [{ itemId: 'L1', key: 'cdb-mysql', reason: '' }]
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
+    assert.strictEqual(priced.lines.length, 1, JSON.stringify(priced.unpriced));
+    const l = priced.lines[0];
+    const expect = (816 + 50 * 0.72) * 12 * 0.83;
+    assert.ok(Math.abs(l.officialAmount - expect) < 0.05, 'official=' + l.officialAmount + ' expect=' + expect);
+    assert.ok(/4核8GB/.test(l.skuSpec), l.skuSpec);
+  });
+
+  test('中间件按规格表计价：PostgreSQL 2核4G + 50GB → 444/月 ×12', () => {
+    const priced = core.priceRequirement({
+      region: '北京', term: 'year',
+      items: [{ itemId: 'L1', name: '托管 PostgreSQL', spec: '主备，每节点 2 核 4 GB，SSD 存储 50 GB', quantity: 1, unit: '套' }],
+      mapping: [{ itemId: 'L1', key: 'cdb-postgres', reason: '' }]
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
+    assert.strictEqual(priced.lines.length, 1);
+    assert.ok(Math.abs(priced.lines[0].officialAmount - 444 * 12) < 0.05, 'official=' + priced.lines[0].officialAmount);
+  });
+
+  test('Redis 按内存线性计价：2GB 主从 = 152/月 ×12', () => {
+    const priced = core.priceRequirement({
+      region: '北京', term: 'year',
+      items: [{ itemId: 'L1', name: '托管 Redis 缓存', spec: '一主一备，业务可用缓存容量 2 GB', quantity: 1, unit: '套' }],
+      mapping: [{ itemId: 'L1', key: 'redis', reason: '' }]
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
+    assert.strictEqual(priced.lines.length, 1);
+    assert.strictEqual(priced.lines[0].officialAmount, 1824);
+  });
+
   test('知识库缺价 / 缺数量 / 未映射 一律进待核价，不编价格', () => {
     const req = {
       region: '北京', term: 'year',
       items: [
-        { itemId: 'L1', name: '云数据库 Redis', spec: '2 GB 主从', quantity: 1, unit: '套' },
+        { itemId: 'L1', name: '日志服务', spec: '2 GB/日', quantity: 60, unit: 'GB/月' },
         { itemId: 'L2', name: 'MQTT Broker', spec: '自建', quantity: 1, unit: '个' },
         { itemId: 'L3', name: '对象存储', spec: '100 GB', quantity: null, unit: 'GB' }
       ],
-      mapping: [{ itemId: 'L1', key: 'redis', reason: '' }, { itemId: 'L2', key: null, reason: '知识库没有 MQTT' }, { itemId: 'L3', key: 'cos', reason: '' }]
+      mapping: [{ itemId: 'L1', key: 'cls', reason: '' }, { itemId: 'L2', key: null, reason: '知识库没有 MQTT' }, { itemId: 'L3', key: 'cos', reason: '' }]
     };
     const priced = core.priceRequirement(req, kb, {});
     assert.strictEqual(priced.lines.length, 0, '不该有任何已核价行');

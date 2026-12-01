@@ -134,6 +134,7 @@ export function capacityQty(item, sku) {
  */
 
 function round2(v) { return Math.round((Number(v) + Number.EPSILON) * 100) / 100; }
+function round4(v) { return Math.round((Number(v) + Number.EPSILON) * 10000) / 10000; }
 
 function num(v) {
   if (v == null || v === '') return null;
@@ -145,6 +146,45 @@ function rate(v, fallback) {
   const x = num(v);
   if (x == null) return fallback;
   return Math.min(0.99, Math.max(0, x));
+}
+
+/* 从需求文本里抽「核数 / 内存 / 存储容量」（中间件按规格计价用） */
+export function parseSpec(text) {
+  const t = String(text || '').replace(/,/g, ' ');
+  const cpuM = t.match(/(\d{1,2})\s*(?:核|vCPU|vcpu)/i);
+  let memM = t.match(/(\d{1,2})\s*核\s*(\d{1,4})\s*(?:GB|GiB|G)\b/i);
+  let memGB = null;
+  if (memM) memGB = Number(memM[2]);
+  else {
+    const m = t.match(/(?:内存|容量|缓存)\D{0,6}(\d{1,4})\s*(?:GB|GiB|G)\b/i) || t.match(/(\d{1,4})\s*(?:GB|GiB|G)\b/i);
+    if (m) memGB = Number(m[1]);
+  }
+  const st = t.match(/(?:存储|云盘|SSD)\D{0,8}(\d{1,4})\s*(?:GB|GiB)\b/i);
+  return { cpu: cpuM ? Number(cpuM[1]) : null, memGB, storageGB: st ? Number(st[1]) : 0 };
+}
+
+/* 规格表里挑最合适的一档：同内存优先、其次核数不小于需求的里最小；通用型优先 */
+export function pickSpec(specs, want) {
+  const list = (specs || []).slice();
+  if (!list.length) return null;
+  const rank = (s) => (s.type === '通用型' ? 0 : s.type === '经济型' ? 1 : 2);
+  if (want.memGB) {
+    const sameMem = list.filter((s) => s.memGB === want.memGB);
+    if (sameMem.length) {
+      const cn = want.cpu || 0;
+      const enough = sameMem.filter((s) => s.cpu >= cn);
+      const pool = enough.length ? enough : sameMem;
+      pool.sort((a, b) => a.cpu - b.cpu || rank(a) - rank(b));
+      return pool[0];
+    }
+    const near = list.slice().sort((a, b) => Math.abs(a.memGB - want.memGB) - Math.abs(b.memGB - want.memGB) || rank(a) - rank(b));
+    return near[0];
+  }
+  if (want.cpu) {
+    const sameCpu = list.filter((s) => s.cpu === want.cpu).sort((a, b) => rank(a) - rank(b));
+    if (sameCpu.length) return sameCpu[0];
+  }
+  return list.slice().sort((a, b) => rank(a) - rank(b) || a.priceMonth - b.priceMonth)[0];
 }
 
 function serviceAnnual(sku, qty) {
@@ -183,7 +223,12 @@ export function priceRequirement(requirement, kb, opts) {
     const markup = round2(official * targetPoints);
     const our = round2(cost + markup);
     const profit = round2(our - cost);
-    lines.push(Object.assign({}, base, {
+    /* 原价：知识库能拆出官网标准价时（CVM 标准月价 × 周期）按原价计；
+       拆不出的物料原价 = 官方价，折扣记为 0（页面显示 —，不推算折扣） */
+    const listUnit = round2((extra && Number(extra.listUnit)) > 0 ? Number(extra.listUnit) : officialUnit);
+    const listAmount = round2(listUnit * qty);
+    const officialDiscount = listAmount > official + 0.005 ? round4(official / listAmount) : 0;
+    const line = Object.assign({}, base, {
       key,
       skuName,
       skuSpec,
@@ -207,7 +252,12 @@ export function priceRequirement(requirement, kb, opts) {
       capturedAt: (src && src.capturedAt) || '',
       parts: [{ itemId: base.itemId, name: base.name, spec: base.spec, qty: qty }],
       status: 'quoted'
-    }, extra || {}));
+    }, extra || {});
+    /* extra 里也带 listUnit 原值，统一用四舍五入后的值，避免浮点尾数进报价单 */
+    line.listUnit = listUnit;
+    line.listAmount = listAmount;
+    line.officialDiscount = officialDiscount;
+    lines.push(line);
   }
 
   /* 同一资源买了多次（同一机型/同一云硬盘 SKU）合并成一行，数量相加，保留原始行做明细 */
@@ -233,6 +283,8 @@ export function priceRequirement(requirement, kb, opts) {
       l.profitAmount = round2(l.ourAmount - l.costAmount);
       l.marginOnDeal = l.ourAmount > 0 ? l.profitAmount / l.ourAmount : 0;
       l.customerDiscount = l.officialAmount > 0 ? (l.officialAmount - l.ourAmount) / l.officialAmount : 0;
+      l.listAmount = round2((Number(l.listUnit) || 0) * l.qty);
+      l.officialDiscount = l.listAmount > l.officialAmount + 0.005 ? round4(l.officialAmount / l.listAmount) : 0;
       if (l.parts.length > 1) {
         l.name = l.parts.map((p) => p.name).join(' / ');
         l.spec = l.parts.map((p) => (p.qty ? p.qty + ' ' + l.unit : '') + ' · ' + (p.spec || '')).join('；');
@@ -274,25 +326,60 @@ export function priceRequirement(requirement, kb, opts) {
           locator: '价格总览 → 地域「' + hit.region.name + '」→ ' + hit.row[0] + ' → ' + hit.row[1] + ' → ' + TERM_LABEL[term],
           capturedAt: (kb.cvm && kb.cvm.capturedAt) || ''
         },
-        { groupKey: 'cvm|' + hit.region.name + '|' + cpuMem + '|' + term, cpuMem: cpuMem });
+        {
+          groupKey: 'cvm|' + hit.region.name + '|' + cpuMem + '|' + term,
+          cpuMem: cpuMem,
+          /* 原价 = 标准月价 × 合同月数；折后价 = 官方包年/包月/3年/5年价 */
+          listUnit: Number(hit.row[6]) * (TERM_MONTHS[term] || 12)
+        });
       return;
     }
 
     const sku = services.filter((s) => s.key === key)[0];
     if (!sku) { unpriced.push(Object.assign({}, base, { key, reason: '知识库里没有这个物料（key=' + key + '）' })); return; }
-    const cap = capacityQty(item, sku);
-    if (!cap.ok) { unpriced.push(Object.assign({}, base, { key, reason: cap.reason })); return; }
-    const annual = serviceAnnual(sku, cap.qty);
+    let cap = { ok: true, qty: 1 };
+    let annual = null, matched = null, monthly = null, basis = '元/' + (sku.unit || '');
+    if (sku.pricingModel === 'spec-table' || sku.pricingModel === 'per-gb') {
+      const want = parseSpec(item.spec + ' ' + item.name + ' ' + (item.note || ''));
+      if (!want.memGB && !want.cpu) {
+        unpriced.push(Object.assign({}, base, { key, reason: '没识别到内存/核数规格，没法按规格表计价' }));
+        return;
+      }
+      if (sku.pricingModel === 'spec-table') {
+        matched = pickSpec(sku.specs, want);
+        if (!matched) { unpriced.push(Object.assign({}, base, { key, reason: '规格表里没有可匹配的规格' })); return; }
+        monthly = matched.priceMonth + (want.storageGB || 0) * (sku.storagePricePerGBMonth || 0);
+        annual = monthly * 12 * (sku.yearDiscount || 1);
+      } else {
+        const gb = want.memGB || 1;
+        matched = { memGB: gb };
+        monthly = gb * sku.pricePerGBMonth * (sku.nodes || 1);
+        annual = monthly * 12;
+      }
+      basis = '元/套/年';
+      cap = { ok: true, qty: 1 };
+    } else {
+      cap = capacityQty(item, sku);
+      if (!cap.ok) { unpriced.push(Object.assign({}, base, { key, reason: cap.reason })); return; }
+      annual = serviceAnnual(sku, cap.qty);
+    }
     if (annual == null) {
       unpriced.push(Object.assign({}, base, { key, reason: (sku.note || '官方价缺项') + '，需人工核价' }));
       return;
     }
+    const lineQty = (sku.pricingModel === 'spec-table' || sku.pricingModel === 'per-gb') ? 1 : cap.qty;
+    const lineUnit = (sku.pricingModel === 'spec-table' || sku.pricingModel === 'per-gb') ? '套' : sku.unit;
     pushLine(Object.assign({}, base, {
-      qty: cap.qty,
-      unit: sku.unit,
-      note: (base.note || (cap.converted ? '原文 ' + qty + ' ' + (item.unit || '') : '')).slice(0, 200)
-    }), key, sku.name, sku.spec || '', annual / (cap.qty || 1), annual,
-      '元/' + (sku.unit || ''),
+      qty: lineQty,
+      unit: lineUnit,
+      note: (matched
+        ? (matched.cpu ? matched.cpu + '核' + matched.memGB + 'GB（' + matched.type + '）' : matched.memGB + 'GB') +
+          (monthly != null ? ' · 月价 ' + monthly.toFixed(2) + ' 元' : '') +
+          (sku.yearDiscount && sku.yearDiscount < 1 ? ' · 年付 ' + Math.round(sku.yearDiscount * 100) / 10 + ' 折' : '')
+        : (base.note || (cap.converted ? '原文 ' + qty + ' ' + (item.unit || '') : ''))).slice(0, 200)
+    }), key, sku.name,
+      (matched ? (matched.cpu ? matched.cpu + '核' + matched.memGB + 'GB ' + matched.type + '主备' : matched.memGB + 'GB 主从') + ' · 北京 · 包年' : (sku.spec || '')),
+      annual, annual, basis,
       {
         url: sku.sourceUrl || '',
         title: sku.sourceTitle || sku.name,
@@ -311,12 +398,14 @@ export function priceRequirement(requirement, kb, opts) {
     profitAmount: round2(merged.reduce((a, l) => a + l.profitAmount, 0)),
     rebateAmount: round2(merged.reduce((a, l) => a + l.rebateAmount, 0)),
     customerDiscountAmount: round2(merged.reduce((a, l) => a + l.customerDiscountAmount, 0)),
+    listAmount: round2(merged.reduce((a, l) => a + (Number(l.listAmount) || 0), 0)),
     lines: merged.length,
     mergedFrom: lines.length,
     unpriced: unpriced.length
   };
   totals.marginOnDeal = totals.ourAmount > 0 ? totals.profitAmount / totals.ourAmount : 0;
   totals.customerDiscount = totals.officialAmount > 0 ? (totals.officialAmount - totals.ourAmount) / totals.officialAmount : 0;
+  totals.officialDiscount = totals.listAmount > totals.officialAmount + 0.005 ? round4(totals.officialAmount / totals.listAmount) : 0;
   return { region, term, rebate, targetPoints, lines: merged, unpriced, totals };
 }
 
