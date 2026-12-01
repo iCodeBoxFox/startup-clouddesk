@@ -188,15 +188,32 @@ const root = path.join(__dirname, '..');
     assert.strictEqual(priced.lines[0].officialAmount, 1824);
   });
 
+  test('时间换算：2 GB/日 的日志按 60 GB/月 计价（不是 2 GB/月）', () => {
+    const priced = core.priceRequirement({
+      region: '北京', term: 'year',
+      items: [{ itemId: 'L1', name: '集中日志服务', spec: '原始写入 2 GB/日，保留 30 天', quantity: 2, unit: 'GB/日' }],
+      mapping: [{ itemId: 'L1', key: 'cls', reason: '' }]
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
+    assert.strictEqual(priced.lines.length, 1, JSON.stringify(priced.unpriced));
+    assert.ok(Math.abs(priced.lines[0].officialAmount - 408.6) < 0.1, 'annual=' + priced.lines[0].officialAmount);
+  });
+
+  test('时间换算：每年用量 ÷12，每月用量不变', () => {
+    const cap = core.capacityQty({ quantity: 1200, unit: 'GB/年' }, { unit: 'GB/月' });
+    assert.strictEqual(cap.qty, 100);
+    const cap2 = core.capacityQty({ quantity: 50, unit: 'GB/月' }, { unit: 'GB/月' });
+    assert.strictEqual(cap2.qty, 50);
+  });
+
   test('知识库缺价 / 缺数量 / 未映射 一律进待核价，不编价格', () => {
     const req = {
       region: '北京', term: 'year',
       items: [
-        { itemId: 'L1', name: '日志服务', spec: '2 GB/日', quantity: 60, unit: 'GB/月' },
+        { itemId: 'L1', name: '对象存储', spec: '100 GB/月', quantity: 100, unit: 'GB/月' },
         { itemId: 'L2', name: 'MQTT Broker', spec: '自建', quantity: 1, unit: '个' },
-        { itemId: 'L3', name: '对象存储', spec: '100 GB', quantity: null, unit: 'GB' }
+        { itemId: 'L3', name: '对象存储（无数量）', spec: '100 GB', quantity: null, unit: 'GB' }
       ],
-      mapping: [{ itemId: 'L1', key: 'cls', reason: '' }, { itemId: 'L2', key: null, reason: '知识库没有 MQTT' }, { itemId: 'L3', key: 'cos', reason: '' }]
+      mapping: [{ itemId: 'L1', key: 'cos', reason: '' }, { itemId: 'L2', key: null, reason: '知识库没有 MQTT' }, { itemId: 'L3', key: 'cos', reason: '' }]
     };
     const priced = core.priceRequirement(req, kb, {});
     assert.strictEqual(priced.lines.length, 0, '不该有任何已核价行');

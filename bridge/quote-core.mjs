@@ -115,7 +115,7 @@ export function capacityQty(item, sku) {
   const su = String((sku && sku.unit) || '');
   const skuIsCapacity = /^(GB|GiB|TB)/i.test(su);
   if (!skuIsCapacity) return { ok: true, qty, converted: false };
-  const m = iu.match(/^(GiB|GB|TB)\s*(\/\s*(月|日|天))?/i);
+  const m = iu.match(/^(GiB|GB|TB)\s*(\/\s*(月|日|天|年))?/i);
   if (!m) return { ok: false, reason: '按容量计价，数量单位要写 GiB/GB（原文是「' + (iu || String(item && item.quantity) || '空') + '」）' };
   let q = qty;
   const unit = m[1].toUpperCase();
@@ -123,6 +123,8 @@ export function capacityQty(item, sku) {
   let perDay = !!(m[2] && /日|天/.test(m[2]));
   let converted = unit === 'TB';
   if (perDay && /月/.test(su)) { q = q * 30; converted = true; perDay = false; }
+  const perYear = !!(m[2] && /年/.test(m[2]));
+  if (perYear && /月/.test(su)) { q = q / 12; converted = true; }
   return { ok: true, qty: Math.round(q * 100) / 100, converted: converted || q !== qty, fromUnit: iu };
 }
 
@@ -352,7 +354,10 @@ export function priceRequirement(requirement, kb, opts) {
         monthly = matched.priceMonth + (want.storageGB || 0) * (sku.storagePricePerGBMonth || 0);
         annual = monthly * 12 * (sku.yearDiscount || 1);
       } else {
-        const gb = want.memGB || 1;
+        // 按容量/用量计价的 SKU：先用 capacityQty 把「日/年」统一换算成月，再乘单价
+        const cap2 = /^(GB|GiB)/i.test(sku.unit || '') ? capacityQty(item, sku) : { ok: true, qty: want.memGB || 1 };
+        if (!cap2.ok) { unpriced.push(Object.assign({}, base, { key, reason: cap2.reason })); return; }
+        const gb = cap2.qty || want.memGB || 1;
         matched = { memGB: gb };
         monthly = gb * sku.pricePerGBMonth * (sku.nodes || 1);
         annual = monthly * 12;

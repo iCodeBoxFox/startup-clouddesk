@@ -37,7 +37,7 @@
 - 一行一个资源 + 一个数量；同一行出现多个资源时分拆，数量归到各自行。
 - 「按供应商方案」「按贵方计费单位」表示客户没给计费方式：quantity 保留、unit 写原文、note 写「客户未指定计费方式」，并进 questions。
 - 按容量计价的物料（云硬盘、对象存储）：quantity 写**计费总容量**，unit 写 GiB 或 GB，不要写「块」「台」。原文给了单块容量 × 块数时自己乘好（3 块 × 80 GiB → quantity=240、unit=GiB），并在 note 写「3 块 × 80 GiB」。
-- 按用量计价的物料（流量、日志、CDN）：quantity 统一成**每月用量**，unit 写 GB/月；原文是每日用量时乘 30（2 GB/日 → quantity=60、unit=GB/月），并在 note 写原口径。
+- 按用量计价的物料（流量、日志、CDN）：quantity 必须统一成**每月用量**，unit 只能写 GB/月；原文是每日用量时 quantity=日用量×30（2 GB/日 → quantity=60、unit=GB/月）；原文是每年用量时 quantity=年用量÷12。换算过程写进 note，不要直接抄原文单位。
 - 免费或随附的资源（VPC、集群内网入口、系统盘随附等）照列，mapping 可为 null；不要因为免费就删行。
 - 预算、合计金额、用量预留、回函/备份/商业条件不是资源行，最多在 assumptions 里提一句。
 - 原文没有数量时不要按 1 处理：quantity 写 null 并进 questions。
