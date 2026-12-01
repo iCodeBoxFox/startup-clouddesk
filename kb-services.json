@@ -351,12 +351,12 @@
       "sourceUrl": "https://cloud.tencent.com/document/product/213/113023",
       "capturedAt": "2026-12-01",
       "priceNote": "按流量计费且已绑定资源时不收 IP 资源费；按带宽或闲置时 0.2 元/小时/个",
-      "note": "绑定后另收公网流量费；IP 资源费 0.2 元/小时/个只在未绑定或按带宽计费时产生",
+      "note": "按流量计费：IP 资源费 0，只收流量 0.8 元/GB；按带宽/未绑定才收 0.2 元/小时",
       "sourceTitle": "弹性公网 IP 计费概述",
       "sourceLocator": "IP 资源费 0.20 元/小时/个（按带宽或未绑定资源时收）",
       "verifiedFrom": "doc",
-      "paygPrice": 0.2,
-      "paygNote": "IP 资源费 0.2 元/小时/个（按带宽或未绑定资源时收）",
+      "paygPrice": 0,
+      "paygNote": "按流量计费的 EIP 不收 IP 资源费（0 元）；仅「未绑定实例」或「按带宽计费」时收 0.2 元/小时/个",
       "billingModes": [
         "prepay",
         "payg"
