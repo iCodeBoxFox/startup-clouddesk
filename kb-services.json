@@ -397,7 +397,8 @@
       "verifiedFrom": "derived",
       "pricingModel": "per-gb",
       "pricePerGBMonth": 0.5675,
-      "nodes": 1
+      "nodes": 1,
+      "calculator": "https://buy.cloud.tencent.com/price/cls/calculator"
     },
     {
       "key": "cos",
@@ -414,7 +415,8 @@
       "note": "报价按刊例价 0.118 元/GB/月；若客户买资源包且有活动折扣，按折后价报",
       "sourceTitle": "对象存储 COS 资源包购买页",
       "sourceLocator": "资源包 → 标准存储容量包 → 100GB / 1 个月 = ¥11.80（6.9 折后 ¥8.14）→ 合 0.118 元/GB/月",
-      "verifiedFrom": "purchase-page"
+      "verifiedFrom": "purchase-page",
+      "calculator": "https://www.tencentcloud.com/pricing/cos/calculator"
     },
     {
       "key": "cdn",
@@ -454,7 +456,8 @@
           "upTo": null,
           "price": 0.11
         }
-      ]
+      ],
+      "calculator": "https://buy.cloud.tencent.com/price/cdn/calculator"
     },
     {
       "key": "tke-intranet",
