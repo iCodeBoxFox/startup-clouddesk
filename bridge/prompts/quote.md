@@ -29,9 +29,10 @@
 1. 通读 text，切出所有独立的资源行：表格按行；散文按「资源 + 规格 + 数量」切。页眉页脚、报价要求、回函要求、备份策略、商业条件都不是资源行。
 2. 每行填 name（原文叫法）、spec（规格与用途，去掉套话）、quantity（数字）、unit（台/块/套/个/GB/月 等）、term（month 或 year）、note（最低消费、超量、可用区、SLA、随附条件等原文约束）。
 3. 归一化：地域用原文或 defaults；「12 个月」「一年」→ term=year，「按月」→ term=month；「3 个公网地址」这类数量要落到每个资源行。
-4. 对每行做映射：能确定对应 catalog 里哪个 key 才填 key，不能确定写 null。云服务器工作节点这类按规格匹配的，key 写 `cvm`，spec 保留「4 核 8 GiB / 4 vCPU、8 GiB」这样的原始写法。
-5. 生成 questions：只问影响报价的必要问题（缺数量、缺规格、计费方式、可用区、带宽、SLA 承诺），最多 8 条，按影响大小排序。
-6. 自检：原文每个资源行是否都在 items；有没有把预算/合计/回函要求误当资源行；mapping 的 key 是否都在 catalog；itemId 是否一一对应。
+4. 判断计费方式：原文出现 按量 / 后付费 / 按小时 / 按流量 → 该行 billing 写 payg，否则写 prepay（包年包月）。原文写了预计小时数就放进 note。
+5. 对每行做映射：能确定对应 catalog 里哪个 key 才填 key，不能确定写 null。云服务器工作节点这类按规格匹配的，key 写 `cvm`，spec 保留「4 核 8 GiB / 4 vCPU、8 GiB」这样的原始写法。
+6. 生成 questions：只问影响报价的必要问题（缺数量、缺规格、计费方式、可用区、带宽、SLA 承诺），最多 8 条，按影响大小排序。
+7. 自检：原文每个资源行是否都在 items；有没有把预算/合计/回函要求误当资源行；mapping 的 key 是否都在 catalog；itemId 是否一一对应。
 
 【判断规则】
 - 一行一个资源 + 一个数量；同一行出现多个资源时分拆，数量归到各自行。
@@ -53,7 +54,7 @@
 【输出】严格 JSON：
 ```
 {"customer":string|null,"region":string,"term":"month|year|y3|y5","currency":"CNY",
- "items":[{"itemId":"L1","name":string,"spec":string,"quantity":number|null,"unit":string,"term":"month|year","note":string}],
+ "items":[{"itemId":"L1","name":string,"spec":string,"quantity":number|null,"unit":string,"term":"month|year","note":string,"billing":"prepay|payg"}],
  "mapping":[{"itemId":"L1","key":string|null,"reason":string}],
  "questions":[string],"assumptions":[string],"error":string|null}
 ```

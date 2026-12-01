@@ -20,7 +20,13 @@
       "note": "官方为按量计费（元/小时/集群，L5 0.13），无包年档；节点、CLB、云硬盘另计",
       "sourceTitle": "容器服务 TKE 计费概述",
       "sourceLocator": "计费方式 → 按量计费（元/小时/集群）→ 集群规格 L5 0.13 元/小时",
-      "verifiedFrom": "doc"
+      "verifiedFrom": "doc",
+      "paygPrice": 0.13,
+      "paygNote": "L5 集群 0.13 元/小时",
+      "billingModes": [
+        "prepay",
+        "payg"
+      ]
     },
     {
       "key": "cbs-ssd",
@@ -302,7 +308,13 @@
       "note": "公网 CLB 另付网络费（按流量或按带宽）；按量计费实例 0.2 元/小时",
       "sourceTitle": "负载均衡 CLB 计费概述",
       "sourceLocator": "公网 CLB 实例费 144 元/月（包年包月），监听不另收费",
-      "verifiedFrom": "doc"
+      "verifiedFrom": "doc",
+      "paygPrice": 0.2,
+      "paygNote": "公网 CLB 按量 0.2 元/小时（实例费），网络费另计",
+      "billingModes": [
+        "prepay",
+        "payg"
+      ]
     },
     {
       "key": "nat",
@@ -319,7 +331,13 @@
       "note": "NAT 只有按量计费；CU 费随流量增长，报价只含实例费",
       "sourceTitle": "NAT 网关计费概述",
       "sourceLocator": "标准型实例费 0.195 元/小时（官网优惠价）",
-      "verifiedFrom": "doc"
+      "verifiedFrom": "doc",
+      "paygPrice": 0.195,
+      "paygNote": "标准型按量 0.195 元/小时（官网优惠价）",
+      "billingModes": [
+        "prepay",
+        "payg"
+      ]
     },
     {
       "key": "eip",
@@ -336,7 +354,13 @@
       "note": "绑定后另收公网流量费；IP 资源费 0.2 元/小时/个只在未绑定或按带宽计费时产生",
       "sourceTitle": "弹性公网 IP 计费概述",
       "sourceLocator": "IP 资源费 0.20 元/小时/个（按带宽或未绑定资源时收）",
-      "verifiedFrom": "doc"
+      "verifiedFrom": "doc",
+      "paygPrice": 0.2,
+      "paygNote": "IP 资源费 0.2 元/小时/个（按带宽或未绑定资源时收）",
+      "billingModes": [
+        "prepay",
+        "payg"
+      ]
     },
     {
       "key": "egress-traffic",

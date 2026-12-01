@@ -296,8 +296,10 @@ export function priceRequirement(requirement, kb, opts) {
     return out;
   }
 
+  const PAYG_HOURS = 730; // 按量预估：每月 730 小时（7×24）
   items.forEach((item, i) => {
     const itemId = String(item.itemId || 'L' + (i + 1));
+    const payg = /按量|后付费|按小时|按流量/.test(String(item.spec || '') + ' ' + String(item.note || '') + ' ' + String(item.billing || ''));
     const qty = num(item.quantity);
     const map = mapByItem[itemId] || {};
     const key = map.key ? String(map.key) : '';
@@ -320,6 +322,15 @@ export function priceRequirement(requirement, kb, opts) {
         unpriced.push(Object.assign({}, base, { key, reason: '官方价目表里没有「' + region + ' · ' + cpuMem + ' · ' + (TERM_LABEL[term] || term) + '」的价格' }));
         return;
       }
+      if (payg) {
+        const hourly = Number(hit.row[3]) || 0;
+        pushLine(Object.assign({}, base, { qty: 1, unit: '台', billing: 'payg' }), key, '腾讯云 CVM',
+          hit.row[1] + ' · ' + hit.row[2] + ' · ' + hit.region.name + ' · 按量',
+          hourly, hourly * PAYG_HOURS * qty * 12, '元/台/小时',
+          { url: (kb.cvm && kb.cvm.sourceUrl) || '', title: '腾讯云 CVM 价格总览（按量）', locator: '价格总览 → 地域「' + hit.region.name + '」→ ' + hit.row[1] + ' → 按量 T1 ' + hourly + ' 元/小时', capturedAt: (kb.cvm && kb.cvm.capturedAt) || '' },
+          { groupKey: 'cvm|' + hit.region.name + '|' + cpuMem + '|payg', cpuMem: cpuMem, note: '按量计费，按 730 小时/月 × 12 个月预估' });
+        return;
+      }
       pushLine(Object.assign({}, base, { qty, unit: '台' }), key, '腾讯云 CVM',
         hit.row[1] + ' · ' + hit.row[2] + ' · ' + hit.region.name + ' · ' + TERM_LABEL[term],
         hit.unit, hit.unit * qty, '元/台/' + TERM_LABEL[term],
@@ -340,6 +351,14 @@ export function priceRequirement(requirement, kb, opts) {
 
     const sku = services.filter((s) => s.key === key)[0];
     if (!sku) { unpriced.push(Object.assign({}, base, { key, reason: '知识库里没有这个物料（key=' + key + '）' })); return; }
+    if (payg) {
+      if (sku.paygPrice == null) { unpriced.push(Object.assign({}, base, { key, reason: '这个物料没有按量价（只支持包年包月）' })); return; }
+      pushLine(Object.assign({}, base, { qty: 1, unit: '套', billing: 'payg' }), key, sku.name,
+        (sku.spec || '') + ' · 按量', sku.paygPrice, sku.paygPrice * PAYG_HOURS * 12, '元/套/小时',
+        { url: sku.sourceUrl || '', title: sku.sourceTitle || sku.name, locator: (sku.paygNote || '') + '；按 730 小时/月 × 12 个月预估', capturedAt: sku.capturedAt || '' },
+        { groupKey: 'svc|' + key + '|payg', note: '按量计费，按 730 小时/月 × 12 个月预估' });
+      return;
+    }
     let cap = { ok: true, qty: 1 };
     let annual = null, matched = null, monthly = null, basis = '元/' + (sku.unit || '');
     if (sku.pricingModel === 'spec-table' || sku.pricingModel === 'per-gb') {
