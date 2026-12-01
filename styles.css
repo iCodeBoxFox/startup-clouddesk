@@ -1017,13 +1017,13 @@ img, svg { vertical-align: middle; }
   .topic-item > .btn { align-self: flex-end; }
   .generator-actions { flex-direction: column; align-items: flex-start; }
   .generator-actions .btn { width: 100%; }
-  .plan-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "date status" "topic topic" "platform actions"; gap: 6px 10px; padding: 11px 12px; }
+  .plan-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "date status" "topic topic" "platform platform" "actions actions"; gap: 6px 10px; padding: 11px 12px; }
   #contentPlan .card-head { flex-direction: column; align-items: flex-start; gap: 8px; }
   .plan-date { grid-area: date; }
   .plan-platform { grid-area: platform; }
   .plan-topic { grid-area: topic; }
   .plan-status { grid-area: status; text-align: right; }
-  .plan-actions { grid-area: actions; }
+  .plan-actions { grid-area: actions; justify-content: flex-start; flex-wrap: wrap; }
   .plan-points { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .master-grid { grid-template-columns: minmax(0, 1fr); }
   .report-paper { padding: 26px 22px; }
@@ -1163,3 +1163,13 @@ img, svg { vertical-align: middle; }
   .ai-total > strong { font-size: 24px; }
   .ai-meter { grid-template-columns: 1fr; }
 }
+
+/* AI 报价进行中的浮层 */
+.ai-busy { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, .28); backdrop-filter: blur(1px); }
+.ai-busy-card { display: flex; flex-direction: column; align-items: center; gap: 10px; min-width: 280px; max-width: 86vw; padding: 22px 26px; border-radius: 14px; background: var(--surface); box-shadow: 0 24px 60px rgba(15, 23, 42, .28); text-align: center; }
+.ai-spinner { width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--primary-soft); border-top-color: var(--primary); animation: ai-spin .9s linear infinite; }
+@keyframes ai-spin { to { transform: rotate(360deg); } }
+.ai-busy-text { display: flex; flex-direction: column; gap: 2px; }
+.ai-busy-text b { font-size: 15px; }
+.ai-busy-step, .ai-busy-elapsed { font-size: 12px; color: var(--muted); }
+.ai-busy-step { font-variant-numeric: tabular-nums; }

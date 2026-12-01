@@ -919,6 +919,38 @@
       '</div></div>';
   }
 
+  /* 报价进行中的小弹窗：大模型要 40–60 秒，按钮文字变化不够，给一个带进度的浮层 */
+  var aiBusyTimer = null, aiBusyStart = 0;
+  function aiBusyShow() {
+    aiBusyHide();
+    aiBusyStart = Date.now();
+    var el = document.createElement('div');
+    el.id = 'aiBusy';
+    el.className = 'ai-busy';
+    el.innerHTML = '<div class="ai-busy-card" role="status" aria-live="polite">' +
+      '<div class="ai-spinner" aria-hidden="true"></div>' +
+      '<div class="ai-busy-text"><b>AI 正在报价…</b><span class="tiny muted">先拆需求行，再按知识库逐行核价</span></div>' +
+      '<div class="ai-busy-step" id="aiBusyStep">第 1/3 步 · 拆解需求</div>' +
+      '<div class="ai-busy-elapsed" id="aiBusyElapsed">已用 0 秒 · 通常 40–60 秒</div>' +
+      '</div>';
+    document.body.appendChild(el);
+    aiBusyTimer = setInterval(function () {
+      var s = Math.round((Date.now() - aiBusyStart) / 1000);
+      var e = document.getElementById('aiBusyElapsed');
+      if (e) e.textContent = '已用 ' + s + ' 秒 · 通常 40–60 秒';
+      var st = document.getElementById('aiBusyStep');
+      if (st) {
+        var step = s < 15 ? '第 1/3 步 · 拆解需求' : (s < 40 ? '第 2/3 步 · 匹配知识库并核价' : '第 3/3 步 · 计算本单报价');
+        if (st.textContent !== step) st.textContent = step;
+      }
+    }, 1000);
+  }
+  function aiBusyHide() {
+    if (aiBusyTimer) { clearInterval(aiBusyTimer); aiBusyTimer = null; }
+    var el = document.getElementById('aiBusy');
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+  }
+
   function aiHandleFile(file) {
     if (!file) return;
     var st = aiState();
@@ -955,14 +987,17 @@
     st.busy = true;
     var view = document.getElementById('aiResult');
     if (view) view.innerHTML = aiResultHTML(st);
+    aiBusyShow();
     CD.bridge.call('/quote', { method: 'POST', timeout: 120000, body: { text: text, rebate: st.rebate / 100, targetPoints: st.targetPoints / 100, minPoints: st.minPoints / 100 } })
       .then(function (res) {
+        aiBusyHide();
         st.busy = false; st.result = res;
         if (res.requirement && res.requirement.customer) st.customer = res.requirement.customer;
         refresh();
         toast('已拆 ' + (((res.requirement || {}).items) || []).length + ' 行需求，核价 ' + ((res.lines || []).length) + ' 行');
       })
       .catch(function (err) {
+        aiBusyHide();
         st.busy = false; st.result = null;
         st.error = (err && err.message) || '请求失败';
         st.hint = err && err.status === 503 ? '能力服务没有配置大模型（LLM_BASE_URL / LLM_API_KEY）。' : '可以再试一次；或先在「规则与设置」里确认能力服务已连接。';
