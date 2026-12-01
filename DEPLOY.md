@@ -57,7 +57,7 @@ ssh root@101.200.189.184 'systemctl restart clouddesk-api'
 ```
 
 4. 价格只来自知识库：`kb-services.json` 里 `price=null` 的物料在报价里标「待核价」，不会猜价；改价目后重启服务或等 60 秒缓存过期。
-5. 推理型模型（deepseek-flash）会先花 token 思考，`/quote` 的 `max_tokens` 给到 16000；给少了 `content` 会是空串。
+5. 推理型模型（deepseek-flash）会先花 completion token 思考：`/quote` 和 `/generate` 的 `max_tokens` 都给到 32000（`/generate` 可用 `GENERATE_MAX_TOKENS` 覆盖）。给少了思考会把额度吃光，`content` 是空串或 JSON 被截断，页面就报「模型输出无法 JSON.parse」。`/generate` 的 AbortSignal 超时默认 150s（`GENERATE_TIMEOUT_MS`），`app-views.js` 里 `/generate` 的 timeout 必须不小于它；模型只思考不输出时，接口错误会带 `finish_reason` / `reasoning_tokens` / `max_tokens`。
 
 
 ## 部署已知问题（2026-12-01）

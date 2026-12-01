@@ -1077,7 +1077,8 @@
     start.then(function (info) {
       if (info && info.llm && info.llm.configured) {
         return CD.bridge.call('/generate', {
-          method: 'POST', timeout: 70000,
+          /* 服务端推理型模型要先把 max_tokens 花在思考上，/generate 的 timeout 必须比服务端 AbortSignal（默认 150s）更长 */
+          method: 'POST', timeout: 160000,
           body: {
             topic: contentInput.topic, product: contentInput.product, audience: contentInput.audience,
             points: splitPoints(contentInput.points), tone: contentInput.tone,

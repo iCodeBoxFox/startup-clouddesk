@@ -43,6 +43,12 @@ const ALLOWED_ORIGINS = (process.env.ALLOW_ORIGINS || '*').split(',').map((x) =>
 const RL = new Map();
 const DAILY_GENERATE_MAX = Number(process.env.DAILY_GENERATE_MAX || 200);
 let genDay = { date: '', n: 0 };
+/* 内容包生成预算：推理型模型（deepseek-flash）先花 completion token 思考，
+   预算给 3200 时思考会把额度吃光、finish_reason=length 且 content 为空串，
+   前端就只看到「模型输出无法 JSON.parse：」（反馈 fb-8f9b46c5f597）。
+   这里对齐 /quote 的 32000；超时同步放大，app-views.js 里 /generate 的 timeout 必须不小于它。 */
+const GENERATE_MAX_TOKENS = Number(process.env.GENERATE_MAX_TOKENS || 32000);
+const GENERATE_TIMEOUT_MS = Number(process.env.GENERATE_TIMEOUT_MS || 150000);
 const INDUSTRY = ['AI', '大模型', '算力', '云', '腾讯', '阿里', '华为', '字节', '企业服务', 'SaaS', 'Agent', '智能体', '数据中心', '芯片', '办公', '协作', '软件', '数字化', 'DeepSeek', 'WorkBuddy', '钉钉', '飞书'];
 const STRONG = ['腾讯云', '阿里云', '华为云', 'WorkBuddy', 'DeepSeek', '大模型', '智能体', 'Agent', 'SaaS', '企业服务', '算力', '数据中心', '钉钉', '飞书', '腾讯', '阿里', '字节', 'AI', '云', '芯片', '软件', '数字化'];
 
@@ -453,7 +459,7 @@ async function quoteWithAI(input) {
       model: LLM.model,
       temperature: 0.1,
       // 推理型模型（如 deepseek-flash）会先花 token 思考，预算给少了 content 会是空串
-      max_tokens: 16000,
+      max_tokens: 32000,
       messages: [
         { role: 'system', content: QUOTE_PROMPT },
         { role: 'user', content: JSON.stringify({ text, catalog, defaults: { region, term, currency: 'CNY' } }) }
@@ -503,6 +509,25 @@ async function quoteWithAI(input) {
   };
 }
 
+/* 模型输出的 JSON 可能被包在 ```json 围栏里；围栏后带换行时旧写法剥不干净，JSON.parse 直接失败 */
+function stripCodeFence(s) {
+  let t = String(s || '').trim();
+  t = t.replace(/^```(?:json)?[ \t]*\r?\n?/i, '');
+  t = t.replace(/\r?\n?```[ \t]*$/i, '');
+  return t.trim();
+}
+function firstChoice(data) {
+  return data && data.choices && data.choices[0];
+}
+/* content 为空时把 finish_reason / reasoning_tokens / max_tokens 写进错误，别只剩下一个没有信息的冒号 */
+function emptyContentError(data, maxTokens) {
+  const ch = firstChoice(data);
+  const usage = (data && data.usage) || {};
+  const reasoning = (usage.completion_tokens_details && usage.completion_tokens_details.reasoning_tokens) || 0;
+  return new Error('模型没有返回内容（finish_reason=' + ((ch && ch.finish_reason) || '?') +
+    '，reasoning_tokens=' + reasoning + '，max_tokens=' + maxTokens + '）');
+}
+
 async function generate(input) {
   if (!LLM.configured) {
     const err = new Error('LLM_NOT_CONFIGURED');
@@ -525,23 +550,28 @@ async function generate(input) {
     body: JSON.stringify({
       model: LLM.model,
       temperature: 0.6,
-      max_tokens: 3200,
+      max_tokens: GENERATE_MAX_TOKENS,
       messages: [
         { role: 'system', content: PROMPT },
         { role: 'user', content: JSON.stringify(payload) }
       ]
     }),
-    signal: AbortSignal.timeout(60000)
+    signal: AbortSignal.timeout(GENERATE_TIMEOUT_MS)
   });
   const text = await res.text();
   if (!res.ok) throw new Error('模型接口 HTTP ' + res.status + '：' + text.slice(0, 300));
   let data;
   try { data = JSON.parse(text); } catch { throw new Error('模型接口返回的不是 JSON'); }
-  let content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-  if (typeof content !== 'string') throw new Error('模型响应缺少 content');
-  content = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+  const choice = firstChoice(data);
+  const content = stripCodeFence(choice && choice.message && choice.message.content);
+  if (!content) throw emptyContentError(data, GENERATE_MAX_TOKENS);
   let raw;
-  try { raw = JSON.parse(content); } catch { throw new Error('模型输出无法 JSON.parse：' + content.slice(0, 200)); }
+  try { raw = JSON.parse(content); } catch {
+    if (choice && choice.finish_reason === 'length') {
+      throw new Error('模型输出被截断（finish_reason=length，max_tokens=' + GENERATE_MAX_TOKENS + '），请重试；仍失败就调大 GENERATE_MAX_TOKENS');
+    }
+    throw new Error('模型输出无法 JSON.parse：' + content.slice(0, 200));
+  }
   const pack = normalizePack(raw);
   return { ok: true, generator: 'llm', model: LLM.model, pack, usage: data.usage || null, elapsedMs: Date.now() - started };
 }
