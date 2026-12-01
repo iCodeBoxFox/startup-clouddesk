@@ -185,6 +185,9 @@
       std.primary = true;
     } else if (rec) {
       rec.primary = true;
+    } else if (std) {
+      // 没有推荐档（推荐价被标价封顶）时，标准档就是本次推荐
+      std.primary = true;
     } else if (tiers.length) {
       tiers[Math.min(1, tiers.length - 1)].primary = true;
     }

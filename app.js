@@ -934,9 +934,10 @@
       lines: lines,
       unpriced: unpriced,
       tiers: (r.pricing && r.pricing.tiers) || [],
-      targetMargin: (r.pricing && r.pricing.targetMargin) != null ? r.pricing.targetMargin : st.target / 100,
+      // 引擎用 targetMargin 反推底价（低于底价才进 G1）；这里用「底线净利率」过闸，目标净利率只做商业目标
+      targetMargin: (r.pricing && r.pricing.minMargin) != null ? r.pricing.minMargin : st.min / 100,
       minMargin: (r.pricing && r.pricing.minMargin) != null ? r.pricing.minMargin : st.min / 100,
-      note: 'AI 拆解 ' + ((req.items || []).length) + ' 行需求；知识库快照 ' + ((r.kb && r.kb.capturedAt) || '') + '；渠道进货 ' + Math.round(((r.pricing && r.pricing.purchaseRatio) || st.purchase / 100) * 100) + '%',
+      note: 'AI 拆解 ' + ((req.items || []).length) + ' 行需求；目标净利率 ' + Math.round(((r.pricing && r.pricing.targetMargin) || st.target / 100) * 100) + '%、底线 ' + Math.round(((r.pricing && r.pricing.minMargin) || st.min / 100) * 100) + '%；知识库快照 ' + ((r.kb && r.kb.capturedAt) || '') + '；渠道进货 ' + Math.round(((r.pricing && r.pricing.purchaseRatio) || st.purchase / 100) * 100) + '%',
       source: 'ai'
     });
     closeModal();
