@@ -225,8 +225,9 @@ export function priceRequirement(requirement, kb, opts) {
     const profit = round2(our - cost);
     /* 原价：知识库能拆出官网标准价时（CVM 标准月价 × 周期）按原价计；
        拆不出的物料原价 = 官方价，折扣记为 0（页面显示 —，不推算折扣） */
-    const listUnit = round2((extra && Number(extra.listUnit)) > 0 ? Number(extra.listUnit) : officialUnit);
-    const listAmount = round2(listUnit * qty);
+    const hasList = !!(extra && Number(extra.listUnit) > 0);
+    const listUnit = round2(hasList ? Number(extra.listUnit) : (qty > 0 ? official / qty : official));
+    const listAmount = round2(hasList ? listUnit * qty : official);
     const officialDiscount = listAmount > official + 0.005 ? round4(official / listAmount) : 0;
     const line = Object.assign({}, base, {
       key,

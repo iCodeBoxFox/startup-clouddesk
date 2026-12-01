@@ -303,6 +303,9 @@
           capturedAt: String(l.capturedAt || '').slice(0, 30),
           officialUnit: Number(l.officialUnit) || 0,
           unitBasis: String(l.unitBasis || '').slice(0, 40),
+          listUnit: Number(l.listUnit) || 0,
+          listAmount: Number(l.listAmount) || 0,
+          officialDiscount: Number(l.officialDiscount) || 0,
           rebateAmount: Number(l.rebateAmount) || 0,
           markupAmount: Number(l.markupAmount) || 0,
           customerDiscountAmount: Number(l.customerDiscountAmount) || 0,
@@ -316,6 +319,8 @@
         return { name: String(u.name || '').slice(0, 80), spec: String(u.spec || '').slice(0, 200), qty: Number(u.qty) || 0, unit: String(u.unit || '').slice(0, 20), reason: String(u.reason || '').slice(0, 200) };
       });
       var official = Math.round(lines.reduce(function (a, l) { return a + l.officialAmount; }, 0) * 100) / 100;
+      var list = Math.round(lines.reduce(function (a, l) { return a + l.listAmount; }, 0) * 100) / 100;
+      var officialDiscount = list > official + 0.005 ? Math.round((official / list) * 10000) / 10000 : 0;
       var cost = Math.round(lines.reduce(function (a, l) { return a + l.costAmount; }, 0) * 100) / 100;
       var our = Math.round(lines.reduce(function (a, l) { return a + l.ourAmount; }, 0) * 100) / 100;
       var profit = Math.round((our - cost) * 100) / 100;
@@ -346,7 +351,8 @@
         seats: 0, status: status, source: 'ai',
         createdAt: nowStamp(), updatedAt: nowStamp(),
         validUntil: E.addDays(E.todayISO(), settings.validityDays),
-        listAmount: official, unitCost: cost, discount: params.discount, dealAmount: our,
+        listAmount: official, officialListAmount: list, officialDiscount: officialDiscount,
+        unitCost: cost, discount: params.discount, dealAmount: our,
         note: o.note || '',
         params: params, result: result,
         tiers: Array.isArray(pricing.tiers) ? pricing.tiers : [],
@@ -357,16 +363,34 @@
           ? { status: 'approved', approver: '系统自动', at: nowStamp(), note: '高于底线价，自动锁单' }
           : { status: 'pending', approver: '', at: '', note: '' },
         snapshot: {
-          listAmount: official, unitCost: cost, discount: params.discount,
+          listAmount: official, officialListAmount: list, officialDiscount: officialDiscount,
+          unitCost: cost, discount: params.discount,
           vatRate: params.vatRate, rebate: Number(pricing.rebate) || 0,
           targetPoints: Number(pricing.targetPoints) || 0, minPoints: minPoints,
           dealAmount: our, netProfit: profit, netMargin: margin, floorAmount: floor
         }
       };
       q.snapshotHash = E.shortHash(JSON.stringify(q.snapshot));
+      /* 重新解析：上一张还没被人审批过的 AI 报价单原位替换，保留单号，避免台账里堆重复单 */
+      var replaced = false;
+      if (o.replaceId) {
+        for (var i = 0; i < st.quotes.length; i++) {
+          var old = st.quotes[i];
+          if (old.id !== o.replaceId) continue;
+          var humanApproved = old.approval && old.approval.status === 'approved' && old.approval.approver && old.approval.approver !== '系统自动';
+          var humanRejected = old.approval && old.approval.status === 'rejected';
+          if (old.source === 'ai' && !humanApproved && !humanRejected) {
+            q.id = old.id; q.no = old.no; q.createdAt = old.createdAt;
+            st.quotes.splice(i, 1);
+            replaced = true;
+          }
+          break;
+        }
+      }
       st.quotes.unshift(q);
-      if (status === 'pending') this.log('提交 G1 审批', q.customerName + ' · ' + q.no + ' · ' + reasons.join('；'), { tag: 'quote', ref: q.id });
-      else this.log('AI 报价自动锁单', q.customerName + ' · ' + q.no + ' · 本单报价 ' + Math.round(our).toLocaleString('zh-CN') + ' · 毛利 ' + (margin * 100).toFixed(1) + '%', { tag: 'quote', ref: q.id, actor: '系统' });
+      var tail = replaced ? '（替换上次未审批的 AI 报价）' : '';
+      if (status === 'pending') this.log('提交 G1 审批', q.customerName + ' · ' + q.no + ' · ' + reasons.join('；') + tail, { tag: 'quote', ref: q.id });
+      else this.log('AI 报价自动锁单', q.customerName + ' · ' + q.no + ' · 本单报价 ' + Math.round(our).toLocaleString('zh-CN') + ' · 毛利 ' + (margin * 100).toFixed(1) + '%' + tail, { tag: 'quote', ref: q.id, actor: '系统' });
       this.save();
       return q;
     },
