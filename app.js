@@ -849,7 +849,7 @@
 
   /* ---------- AI 报价：上传需求单 → 拆解 → 知识库定价 → 客户版报价单 ---------- */
   function aiState() {
-    if (!CD.ui.ai) CD.ui.ai = { text: '', fileName: '', customer: '', rebate: 35, targetPoints: 20, minPoints: 10, result: null, error: '', hint: '', busy: false, needCustomer: false, showInternal: false };
+    if (!CD.ui.ai) CD.ui.ai = { text: '', fileName: '', uploadNote: '', customer: '', rebate: 35, targetPoints: 20, minPoints: 10, result: null, error: '', hint: '', busy: false, needCustomer: false, showInternal: false };
     if (CD.ui.ai.rebate == null) CD.ui.ai.rebate = 35;
     return CD.ui.ai;
   }
@@ -983,18 +983,21 @@
     if (el && el.parentNode) el.parentNode.removeChild(el);
   }
 
+  /* 上传只读取文件、填好原文；报价必须由用户点「AI 拆解并报价」触发（fb-e36ad75cb080） */
   function aiHandleFile(file) {
     if (!file) return;
     var st = aiState();
+    if (st.busy) { toast('AI 正在报价，等这次结束再换文件', 'err'); return; }
     st.error = ''; st.hint = '';
     readReqFile(file).then(function (text) {
       st.text = text; st.fileName = file.name; st.result = null;
+      st.uploadNote = '已读取 ' + file.name + '（' + text.length + ' 字）；上传只解析文件，点「AI 拆解并报价」才开始报价。';
       refresh();
-      var btn = document.querySelector('[data-action="ai-run"]');
-      if (btn) CD.actions['ai-run'](btn);
+      toast('已读取 ' + file.name + '（' + text.length + ' 字），点「AI 拆解并报价」开始');
     }).catch(function (err) {
       st.error = err.message || '文件读取失败';
       st.hint = '支持 .xlsx / .docx / .txt / .csv / .md；老版 .xls 请另存为 .xlsx。';
+      st.uploadNote = '';
       refresh();
     });
   }
@@ -1004,7 +1007,7 @@
     var box = document.getElementById('aiText');
     var text = box ? box.value : st.text;
     if (!text.trim()) { toast('请先上传或粘贴客户需求单', 'err'); if (box) box.focus(); return; }
-    st.text = text; st.error = ''; st.hint = '';
+    st.text = text; st.error = ''; st.hint = ''; st.uploadNote = '';
     if (!(CD.bridge && CD.bridge.online())) {
       st.busy = true; refresh();
       CD.bridge.ensure().then(function (ok) {
@@ -1050,7 +1053,7 @@
 
   CD.actions['ai-clear'] = function () {
     var st = aiState();
-    st.text = ''; st.fileName = ''; st.result = null; st.error = ''; st.hint = ''; st.busy = false;
+    st.text = ''; st.fileName = ''; st.uploadNote = ''; st.result = null; st.error = ''; st.hint = ''; st.busy = false;
     refresh();
   };
 
@@ -1210,6 +1213,7 @@
             '<div class="big">点击或拖入客户询价单</div>' +
             '<div class="tiny muted">支持 .xlsx / .docx / .txt / .csv / .md · 文件只在本机解析，不上传</div>' +
             (st.fileName ? '<div class="tag tag-strong mt-2">已读取：' + esc(st.fileName) + '</div>' : '') +
+            (st.uploadNote ? '<div class="tiny muted">' + esc(st.uploadNote) + '</div>' : '') +
           '</div>' +
           '<input type="file" id="aiFile" accept=".txt,.md,.csv,.docx,.xlsx,.xls" hidden>' +
           '<details class="mt-3"' + (st.text && !st.fileName ? ' open' : '') + '><summary style="cursor:pointer;font-size:13px;color:var(--muted)">或直接粘贴原文</summary>' +
