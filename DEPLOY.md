@@ -68,7 +68,7 @@ ssh root@101.200.189.184 'systemctl restart clouddesk-api'
 2. 图文平台自动用服务端 Chrome 渲染一张 1080×1440 封面图（标题 + 选题 + 三个支点 + 品牌），存 `~/.clouddesk/outbox/<时间>-<平台>-cover.png`。
 3. 通过 CDP 把封面图设进页面的 `input[type=file]`（必要时先点「发布图文」页签），等标题/正文输入框出现后填入，`PUBLISH_AUTO=1` 时点发布并检测成功页。
 4. 返回 `needsLogin / uploaded / published / coverFile / cover`（cover 是给页面预览的 data URL），台账按结果记「待确认」或「失败」；失败的记录在台账有「重试发布」，会先删掉失败记录再去重发。
-5. 本地自测页 `http://127.0.0.1:4318/mock-media` 模拟「先选图才出现输入框」，`node tests/publish-image-text.test.js` 会真开 headless Chrome 跑一遍（没有 Chrome 会显式跳过）。
+5. 本地自测页 `http://127.0.0.1:4318/mock-media` 模拟「先选图才出现输入框」，`/mock-login` 模拟登录墙；`node tests/publish-image-text.test.js` 会真开 headless Chrome 跑一遍（没有 Chrome 会显式跳过）。
 
 **登录是前提**：服务端 Chrome 的账号在 `/root/.clouddesk/chrome-profile`，工作台里点「先登录平台」出二维码，用手机扫码；登录态跨重启保留。四个平台各自登录一次，之后台账发布才能落库为「待确认/已发布」。
 

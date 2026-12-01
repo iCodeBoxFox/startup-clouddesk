@@ -129,12 +129,12 @@ async function closeChrome(cdpPort) {
       else { failed++; console.log('FAIL  ' + name + '\n      ' + detail); }
     }
 
-    /* 未登录的平台要单独报登录，而不是报「请先选视频」 */
+    /* 未登录的平台要单独报登录，而不是报「请先选视频」；用本机登录墙页，避免依赖真实平台可达性 */
     const loginProbe = await post(port, '/publish', {
-      platform: 'douyin', title: '未登录测试', body: '只验证登录检测，不会发布。', tags: [], topic: '登录检测', autoPublish: true
+      platform: 'mock-login', title: '未登录测试', body: '只验证登录检测，不会发布。', tags: [], topic: '登录检测', autoPublish: true
     });
     const lp = loginProbe.body || {};
-    if (/登录/.test(lp.message || '') && lp.published === false) console.log('  ok  未登录时提示先扫码登录（真实抖音页）');
+    if (lp.needsLogin === true && /登录/.test(lp.message || '') && lp.published === false && lp.uploaded === false) console.log('  ok  未登录时提示先扫码登录，不误报缺视频');
     else { failed++; console.log('FAIL  未登录提示\n      ' + JSON.stringify(lp).slice(0, 300)); }
 
     console.log('\n结果：' + (checks.length + 1 - failed) + ' 通过，' + failed + ' 失败');

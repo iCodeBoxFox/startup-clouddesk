@@ -72,7 +72,8 @@ const PLATFORMS = {
   douyin: { name: '抖音', url: 'https://creator.douyin.com/creator-micro/content/upload', needsMedia: true, media: '图文' },
   channels: { name: '视频号', url: 'https://channels.weixin.qq.com/platform/post/create', needsMedia: true, media: '图文' },
   mock: { name: '本机测试发布页', url: `http://127.0.0.1:${PORT}/mock-publish`, needsMedia: false, media: '文字' },
-  'mock-media': { name: '本机图文测试页', url: `http://127.0.0.1:${PORT}/mock-media`, needsMedia: true, media: '图文' }
+  'mock-media': { name: '本机图文测试页', url: `http://127.0.0.1:${PORT}/mock-media`, needsMedia: true, media: '图文' },
+  'mock-login': { name: '本机登录墙测试页', url: `http://127.0.0.1:${PORT}/mock-login`, needsMedia: true, media: '图文' }
 };
 
 const LIMITS = {
@@ -811,6 +812,16 @@ async function pageProbe(cdp) {
   });
   return (r && r.result && r.result.value) || {};
 }
+async function waitPageReady(cdp, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  let p = await pageProbe(cdp);
+  while (Date.now() < until) {
+    if (p.login || p.files || p.editor) return p;
+    await new Promise((r) => setTimeout(r, 800));
+    p = await pageProbe(cdp);
+  }
+  return p;
+}
 async function clickMediaTab(cdp) {
   const r = await cdp.cmd('Runtime.evaluate', {
     expression: `(function(){
@@ -895,7 +906,8 @@ async function publish(input) {
       await cdp.waitLoad(15000);
       try { await cdp.cmd('Page.stopLoading'); } catch (e) {}
       await new Promise((r) => setTimeout(r, /^mock/.test(key) ? 500 : 3000));
-      loginProbe = await pageProbe(cdp);
+      /* 平台是 SPA：登录墙/上传控件可能 3 秒后才渲染，等到有明确信号再判断归属 */
+      loginProbe = await waitPageReady(cdp, 12000);
       needsLogin = !!(loginProbe.login && !loginProbe.files && !loginProbe.editor);
       /* 图文平台：先配一张封面图并上传，标题正文的输入框才会出现（不再要求视频） */
       if (p.needsMedia && !needsLogin) {
@@ -910,6 +922,11 @@ async function publish(input) {
       const v = res && res.result && res.result.value;
       if (v && v.okT && v.okB) filled = true;
       verified = v || null;
+      /* 填不进去时再确认一次：有些平台的登录墙是上传动作之后才跳出来的 */
+      if (!needsLogin && !filled) {
+        const late = await pageProbe(cdp);
+        if (late.login && !late.editor) { needsLogin = true; loginProbe = late; }
+      }
       if (auto && filled && (!p.needsMedia || uploaded)) {
         const clicked = await clickPublishButton(cdp);
         verified = Object.assign({}, verified, { clicked });
@@ -984,6 +1001,11 @@ const server = http.createServer(async (req, res) => {
         auth: { tokenRequired: !!BRIDGE_TOKEN },
         kb: (() => { const kb = quoteKb(); return { capturedAt: kb.capturedAt, serviceSkus: (kb.services.items || []).length, cvm: !!(kb.cvm && kb.cvm.regions), issues: kb.issues }; })()
       });
+      return;
+    }
+    if (route === '/mock-login') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(`<!doctype html><html><head><meta charset="utf-8"><title>CloudDesk 登录墙测试页</title><style>body{font-family:system-ui;margin:40px;max-width:640px}h1{font-size:24px}</style></head><body><h1>登录墙测试页</h1><p>扫码登录</p><p>验证码登录 · 密码登录</p><p>这是模拟未登录平台的测试页，不会发布到任何平台。</p></body></html>`);
       return;
     }
     if (route === '/mock-media') {
