@@ -436,9 +436,10 @@ async function quoteWithAI(input) {
   }
   const text = String((input && input.text) || '').slice(0, 20000);
   if (!text.trim()) { const e = new Error('MISSING_TEXT'); e.code = 'MISSING_TEXT'; throw e; }
-  const targetMargin = clampNum(input.targetMargin, 0, 0.9, 0.3);
-  const minMargin = clampNum(input.minMargin, 0, 0.9, 0.1);
-  const purchaseRatio = clampNum(input.purchaseRatio, 0.1, 1.5, 0.85);
+  // 返点模型：官网折扣价 → 可拿返点 rebate → 本单赚点 targetPoints → 底线 minPoints
+  const rebate = clampNum(input.rebate, 0, 0.99, 0.35);
+  const targetPoints = clampNum(input.targetPoints, 0, 0.99, 0.2);
+  const minPoints = clampNum(input.minPoints, 0, 0.99, 0.1);
   const region = String(input.region || '北京').slice(0, 20);
   const term = ['month', 'year', 'y3', 'y5'].includes(input.term) ? input.term : 'year';
   const kb = quoteKb();
@@ -481,8 +482,8 @@ async function quoteWithAI(input) {
     e.code = 'NO_ITEMS';
     throw e;
   }
-  const priced = priceRequirement(requirement, kb, { purchaseRatio });
-  const pricing = planPricing(priced.totals, { targetMargin, minMargin });
+  const priced = priceRequirement(requirement, kb, { rebate, targetPoints });
+  const pricing = planPricing(priced.totals, { rebate, targetPoints, minPoints });
   return {
     ok: true,
     requirement,

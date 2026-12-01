@@ -126,12 +126,25 @@ export function capacityQty(item, sku) {
   return { ok: true, qty: Math.round(q * 100) / 100, converted: converted || q !== qty, fromUnit: iu };
 }
 
-/* ---------------- 定价 ---------------- */
+/* ---------------- 定价（返点模型） ----------------
+ * 口径：官网折扣价 P（含税）→ 我能拿到的返点 R（按 P 计）→ 成本 C = P × (1 − R)
+ *       报价 S = P × (1 − R + r)，r 是这一单我想赚的点（按 P 计）
+ *       毛利 G = S − C = P × r；对成交价毛利率 = G / S
+ *       底线 S_min = P × (1 − R + r_min)
+ */
+
+function round2(v) { return Math.round((Number(v) + Number.EPSILON) * 100) / 100; }
 
 function num(v) {
   if (v == null || v === '') return null;
   const x = typeof v === 'string' ? Number(String(v).replace(/[,\s¥%]/g, '')) : Number(v);
   return Number.isFinite(x) ? x : null;
+}
+
+function rate(v, fallback) {
+  const x = num(v);
+  if (x == null) return fallback;
+  return Math.min(0.99, Math.max(0, x));
 }
 
 function serviceAnnual(sku, qty) {
@@ -141,16 +154,17 @@ function serviceAnnual(sku, qty) {
   return price * qty * factor;
 }
 
+
 /**
- * 把拆解结果逐行定价。
- * @param {object} requirement 模型输出的 JSON（items/mapping/region/term）
+ * 逐行定价（返点模型）。
+ * @param {object} requirement 模型输出的拆解结果
  * @param {object} kb loadKb 结果
- * @param {object} opts { purchaseRatio, targetMargin, minMargin }
+ * @param {object} opts { rebate, targetPoints }
  */
 export function priceRequirement(requirement, kb, opts) {
   opts = opts || {};
-  const purchaseDefault = num(opts.purchaseRatio);
-  const purchase = purchaseDefault != null && purchaseDefault > 0 ? purchaseDefault : 0.85;
+  const rebate = rate(opts.rebate, 0.35);
+  const targetPoints = rate(opts.targetPoints, 0.2);
   const term = TERM_MONTHS[requirement && requirement.term] ? requirement.term : 'year';
   const region = (requirement && requirement.region) || (kb.services && kb.services.defaultRegion) || '北京';
   const items = (requirement && Array.isArray(requirement.items)) ? requirement.items : [];
@@ -160,6 +174,30 @@ export function priceRequirement(requirement, kb, opts) {
 
   const lines = [];
   const unpriced = [];
+
+  function pushLine(base, key, skuName, skuSpec, officialUnit, officialAmount, sourceUrl, capturedAt, extra) {
+    const official = round2(officialAmount);
+    const cost = round2(official * (1 - rebate));
+    const our = round2(official * (1 - rebate + targetPoints));
+    const profit = round2(our - cost);
+    lines.push(Object.assign({}, base, {
+      key,
+      skuName,
+      skuSpec,
+      officialUnit: round2(officialUnit),
+      officialAmount: official,
+      costAmount: cost,
+      ourAmount: our,
+      profitAmount: profit,
+      profitPoints: targetPoints,
+      marginOnDeal: our > 0 ? profit / our : 0,
+      customerDiscount: official > 0 ? (official - our) / official : 0,
+      sourceUrl: sourceUrl || '',
+      sourceName: skuName,
+      capturedAt: capturedAt || '',
+      status: 'quoted'
+    }, extra || {}));
+  }
 
   items.forEach((item, i) => {
     const itemId = String(item.itemId || 'L' + (i + 1));
@@ -174,161 +212,88 @@ export function priceRequirement(requirement, kb, opts) {
       unit: String(item.unit || '').slice(0, 20),
       note: String(item.note || '').slice(0, 200)
     };
-    if (!key) {
-      unpriced.push(Object.assign({}, base, { reason: map.reason || '知识库没有对应物料' }));
-      return;
-    }
-    if (qty == null || qty <= 0) {
-      unpriced.push(Object.assign({}, base, { key, reason: '客户未给数量，需确认后再报' }));
-      return;
-    }
+    if (!key) { unpriced.push(Object.assign({}, base, { reason: map.reason || '知识库没有对应物料' })); return; }
+    if (qty == null || qty <= 0) { unpriced.push(Object.assign({}, base, { key, reason: '客户未给数量，需确认后再报' })); return; }
+
     if (key === 'cvm') {
       const cpuMem = normalizeCpuMem(item.spec + ' ' + item.name);
-      if (!cpuMem) {
-        unpriced.push(Object.assign({}, base, { key, reason: '没识别到核数/内存，需确认机型' }));
-        return;
-      }
+      if (!cpuMem) { unpriced.push(Object.assign({}, base, { key, reason: '没识别到核数/内存，需确认机型' })); return; }
       const hit = resolveCvmRow(kb.cvm, region, cpuMem, term);
       if (!hit) {
         unpriced.push(Object.assign({}, base, { key, reason: '官方价目表里没有「' + region + ' · ' + cpuMem + ' · ' + (TERM_LABEL[term] || term) + '」的价格' }));
         return;
       }
-      const listAmount = Math.round(hit.unit * qty * 100) / 100;
-      lines.push(Object.assign({}, base, {
-        key,
-        skuName: '腾讯云 CVM',
-        skuSpec: hit.row[1] + ' · ' + hit.row[2] + ' · ' + hit.region.name + ' · ' + TERM_LABEL[term],
-        unit: '台',
-        listUnit: hit.unit,
-        listAmount,
-        costAmount: Math.round(listAmount * purchase * 100) / 100,
-        purchase,
-        source: '腾讯云 CVM 官方价目快照',
-        capturedAt: (kb.cvm && kb.cvm.capturedAt) || '',
-        status: 'quoted'
-      }));
+      pushLine(Object.assign({}, base, { qty, unit: '台' }), key, '腾讯云 CVM',
+        hit.row[1] + ' · ' + hit.row[2] + ' · ' + hit.region.name + ' · ' + TERM_LABEL[term],
+        hit.unit, hit.unit * qty, (kb.cvm && kb.cvm.sourceUrl) || '', (kb.cvm && kb.cvm.capturedAt) || '',
+        { unitPriceNote: '官网 ' + TERM_LABEL[term] + '单价 × ' + qty + ' 台' });
       return;
     }
+
     const sku = services.filter((s) => s.key === key)[0];
-    if (!sku) {
-      unpriced.push(Object.assign({}, base, { key, reason: '知识库里没有这个物料（key=' + key + '）' }));
-      return;
-    }
+    if (!sku) { unpriced.push(Object.assign({}, base, { key, reason: '知识库里没有这个物料（key=' + key + '）' })); return; }
     const cap = capacityQty(item, sku);
-    if (!cap.ok) {
-      unpriced.push(Object.assign({}, base, { key, reason: cap.reason }));
-      return;
-    }
-    const billedQty = cap.qty;
-    const annual = serviceAnnual(sku, billedQty);
+    if (!cap.ok) { unpriced.push(Object.assign({}, base, { key, reason: cap.reason })); return; }
+    const annual = serviceAnnual(sku, cap.qty);
     if (annual == null) {
       unpriced.push(Object.assign({}, base, { key, reason: (sku.note || '官方价缺项') + '，需人工核价' }));
       return;
     }
-    const skuPurchase = num(sku.purchase) != null ? num(sku.purchase) : purchase;
-    const listAmount = Math.round(annual * 100) / 100;
-    lines.push(Object.assign({}, base, {
-      key,
-      qty: billedQty,
+    pushLine(Object.assign({}, base, {
+      qty: cap.qty,
       unit: sku.unit,
-      note: (base.note || (cap.converted ? '原文 ' + qty + ' ' + (item.unit || '') : '')).slice(0, 200),
-      skuName: sku.name,
-      skuSpec: sku.spec || '',
-      listUnit: sku.price,
-      listAmount,
-      costAmount: Math.round(listAmount * skuPurchase * 100) / 100,
-      purchase: skuPurchase,
-      source: sku.sourceUrl || '',
-      capturedAt: sku.capturedAt || (kb.services && kb.services.capturedAt) || '',
-      status: 'quoted'
-    }));
+      note: (base.note || (cap.converted ? '原文 ' + qty + ' ' + (item.unit || '') : '')).slice(0, 200)
+    }), key, sku.name, sku.spec || '', annual / (cap.qty || 1), annual,
+      sku.sourceUrl || '', sku.capturedAt || (kb.services && kb.services.capturedAt) || '',
+      { priceNote: sku.priceNote || '' });
   });
 
   const totals = {
-    listAmount: Math.round(lines.reduce((a, l) => a + l.listAmount, 0) * 100) / 100,
-    costAmount: Math.round(lines.reduce((a, l) => a + l.costAmount, 0) * 100) / 100,
+    officialAmount: round2(lines.reduce((a, l) => a + l.officialAmount, 0)),
+    costAmount: round2(lines.reduce((a, l) => a + l.costAmount, 0)),
+    ourAmount: round2(lines.reduce((a, l) => a + l.ourAmount, 0)),
+    profitAmount: round2(lines.reduce((a, l) => a + l.profitAmount, 0)),
     lines: lines.length,
     unpriced: unpriced.length
   };
-  return { region, term, lines, unpriced, totals };
-}
-
-/* ---------------- 利润率口径（与 engine.js 交叉校验） ---------------- */
-
-export function marginAt(dealAmount, costAmount, pricing) {
-  const p = Object.assign({}, DEFAULT_PRICING, pricing || {});
-  const revenue = dealAmount / (1 + p.vatRate);
-  if (!(revenue > 0)) return 0;
-  const net = revenue - costAmount / (1 + p.vatRate) + costAmount * p.rebateRate
-    - dealAmount * (1 - p.prepayRatio) * p.capitalRate * (p.paymentDays / 365)
-    - (p.deliveryCost || 0);
-  return net / revenue;
-}
-
-/** 在「按官方标价成交」的前提下，净利率做到 margin 允许的最高成本（用来反推进货折扣上限） */
-export function costAtMarginAtList(margin, listAmount, pricing) {
-  const p = Object.assign({}, DEFAULT_PRICING, pricing || {});
-  const b = p.rebateRate - 1 / (1 + p.vatRate);
-  if (!(b < 0)) return null;
-  const a = (margin - 1) / (1 + p.vatRate) + (1 - p.prepayRatio) * p.capitalRate * (p.paymentDays / 365);
-  return Math.max(0, listAmount * a / b);
-}
-
-export function priceAtMargin(costAmount, margin, pricing) {
-  const p = Object.assign({}, DEFAULT_PRICING, pricing || {});
-  const denom = (1 - margin) / (1 + p.vatRate) - (1 - p.prepayRatio) * p.capitalRate * (p.paymentDays / 365);
-  if (denom <= 0) return null;
-  const numr = costAmount / (1 + p.vatRate) - costAmount * p.rebateRate + (p.deliveryCost || 0);
-  return Math.max(0, numr / denom);
+  totals.marginOnDeal = totals.ourAmount > 0 ? totals.profitAmount / totals.ourAmount : 0;
+  totals.customerDiscount = totals.officialAmount > 0 ? (totals.officialAmount - totals.ourAmount) / totals.officialAmount : 0;
+  return { region, term, rebate, targetPoints, lines, unpriced, totals };
 }
 
 /**
- * 汇总定价：标价能做多少净利率、目标净利率要卖多少钱、底线净利率的地板价。
- * 目标价高于标价时如实告警，不假装做到。
+ * 汇总方案：标准价（官网）/ 本单报价 / 底线价（r_min）。
  */
 export function planPricing(totals, opts) {
   opts = opts || {};
-  const pricing = Object.assign({}, DEFAULT_PRICING, opts.pricing || {});
-  const list = Number(totals && totals.listAmount) || 0;
+  const rebate = rate(opts.rebate, 0.35);
+  const targetPoints = rate(opts.targetPoints, 0.2);
+  const minPoints = rate(opts.minPoints, 0.1);
+  const official = Number(totals && totals.officialAmount) || 0;
   const cost = Number(totals && totals.costAmount) || 0;
-  const targetMargin = Number(opts.targetMargin != null ? opts.targetMargin : 0.3);
-  const minMargin = Number(opts.minMargin != null ? opts.minMargin : 0.1);
-  const marginAtList = list > 0 ? marginAt(list, cost, pricing) : 0;
-  const targetPrice = priceAtMargin(cost, targetMargin, pricing);
-  const floorPrice = priceAtMargin(cost, minMargin, pricing);
-  const recommendation = targetPrice != null ? Math.min(targetPrice, list) : list;
+  const our = Number(totals && totals.ourAmount) || 0;
+  const profit = Number(totals && totals.profitAmount) || 0;
+  const floorPrice = round2(official * (1 - rebate + minPoints));
+  const targetPrice = round2(official * (1 - rebate + targetPoints));
   const warnings = [];
-  if (!(list > 0)) warnings.push('已核价金额为 0，无法按目标净利率反推成交价');
-  if (targetPrice != null && targetPrice > list + 0.005) {
-    const maxCost = costAtMarginAtList(targetMargin, list, pricing);
-    const maxPurchase = maxCost != null && list > 0 ? maxCost / list : null;
-    warnings.push('按渠道进货 ' + Math.round((list > 0 ? cost / list : 0) * 100) + '%、官方标价 ¥' + Math.round(list).toLocaleString('zh-CN') +
-      '，净利率最高 ' + (marginAtList * 100).toFixed(1) + '%，到不了目标的 ' + (targetMargin * 100).toFixed(0) +
-      '%；要拿到目标净利率，成交价需 ¥' + Math.round(targetPrice).toLocaleString('zh-CN') + '（高于官方价）' +
-      (maxPurchase != null ? '，或把进货折扣谈到 ' + Math.round(maxPurchase * 100) + '% 以下' : '') + '。');
-  }
-  if (floorPrice != null && list > 0 && floorPrice > list + 0.005) {
-    warnings.push('底线净利率 ' + (minMargin * 100).toFixed(0) + '% 对应的成交价也高于官方标价，需要靠服务费或更低进货折扣');
-  }
+  if (!(official > 0)) warnings.push('已核价金额为 0，算不出官网价与本单报价');
+  if (targetPoints > rebate + 1e-9) warnings.push('目标赚点（' + Math.round(targetPoints * 100) + '%）高于可拿返点（' + Math.round(rebate * 100) + '%），卖到官网价也只有 ' + Math.round(rebate * 100) + '% 毛利');
+  if (our < floorPrice - 0.005) warnings.push('本单报价低于底线价 ¥' + Math.round(floorPrice).toLocaleString('zh-CN') + '，需要 G1 审批');
+  if (minPoints > rebate + 1e-9) warnings.push('底线赚点（' + Math.round(minPoints * 100) + '%）高于可拿返点，无解');
   const tiers = [];
-  tiers.push({ key: 'standard', name: '标准价', discount: 1, dealAmount: list, netProfit: list ? marginAt(list, cost, pricing) * (list / (1 + pricing.vatRate)) : 0, netMargin: marginAtList, requiresG1: false });
-  if (recommendation != null && Math.abs(recommendation - list) > 0.5) {
-    tiers.push({ key: 'recommended', name: '推荐价', discount: list ? recommendation / list : 1, dealAmount: recommendation, netMargin: marginAt(recommendation, cost, pricing), netProfit: marginAt(recommendation, cost, pricing) * (recommendation / (1 + pricing.vatRate)), requiresG1: false });
-  }
-  if (floorPrice != null) {
-    tiers.push({ key: 'floor', name: '底线价', discount: list ? floorPrice / list : 1, dealAmount: floorPrice, netMargin: marginAt(floorPrice, cost, pricing), netProfit: marginAt(floorPrice, cost, pricing) * (floorPrice / (1 + pricing.vatRate)), requiresG1: true });
+  if (official > 0) {
+    tiers.push({ key: 'standard', name: '官网价', discount: 1, dealAmount: official, netProfit: round2(official - cost), netMargin: official > 0 ? (official - cost) / official : 0, requiresG1: false });
+    if (Math.abs(our - official) > 0.5) {
+      tiers.push({ key: 'recommended', name: '本单报价', discount: official > 0 ? our / official : 1, dealAmount: our, netProfit: profit, netMargin: our > 0 ? profit / our : 0, requiresG1: false });
+    }
+    tiers.push({ key: 'floor', name: '底线价', discount: official > 0 ? floorPrice / official : 1, dealAmount: floorPrice, netProfit: round2(floorPrice - cost), netMargin: floorPrice > 0 ? (floorPrice - cost) / floorPrice : 0, requiresG1: true });
   }
   return {
-    listAmount: list,
-    costAmount: cost,
-    purchaseRatio: list > 0 ? cost / list : 0,
-    targetMargin, minMargin,
-    marginAtList,
-    targetPrice,
-    floorPrice,
-    recommendation,
-    tiers,
-    warnings
+    rebate, targetPoints, minPoints,
+    officialAmount: official, costAmount: cost, ourAmount: our, profitAmount: profit,
+    marginOnDeal: our > 0 ? profit / our : 0,
+    customerDiscount: official > 0 ? (official - our) / official : 0,
+    targetPrice, floorPrice, tiers, warnings
   };
 }
 

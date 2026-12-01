@@ -287,6 +287,81 @@
       return q;
     },
 
+    /* AI 多行报价（返点模型）：官方价 → 本单报价 → 底线价，逐行带来源 */
+    createAIQuote: function (o) {
+      o = o || {};
+      var st = this.state, settings = st.settings;
+      var lines = (Array.isArray(o.lines) ? o.lines : []).map(function (l) {
+        return {
+          itemId: String(l.itemId || ''), name: String(l.name || '').slice(0, 80), spec: String(l.spec || '').slice(0, 200),
+          qty: Number(l.qty) || 0, unit: String(l.unit || '').slice(0, 20), key: String(l.key || ''),
+          skuName: String(l.skuName || '').slice(0, 80), skuSpec: String(l.skuSpec || '').slice(0, 160),
+          officialAmount: Number(l.officialAmount) || 0, costAmount: Number(l.costAmount) || 0,
+          ourAmount: Number(l.ourAmount) || 0, profitAmount: Number(l.profitAmount) || 0,
+          profitPoints: Number(l.profitPoints) || 0, marginOnDeal: Number(l.marginOnDeal) || 0,
+          customerDiscount: Number(l.customerDiscount) || 0, sourceUrl: String(l.sourceUrl || '').slice(0, 300),
+          capturedAt: String(l.capturedAt || '').slice(0, 30)
+        };
+      });
+      var unpriced = (Array.isArray(o.unpriced) ? o.unpriced : []).map(function (u) {
+        return { name: String(u.name || '').slice(0, 80), spec: String(u.spec || '').slice(0, 200), qty: Number(u.qty) || 0, unit: String(u.unit || '').slice(0, 20), reason: String(u.reason || '').slice(0, 200) };
+      });
+      var official = Math.round(lines.reduce(function (a, l) { return a + l.officialAmount; }, 0) * 100) / 100;
+      var cost = Math.round(lines.reduce(function (a, l) { return a + l.costAmount; }, 0) * 100) / 100;
+      var our = Math.round(lines.reduce(function (a, l) { return a + l.ourAmount; }, 0) * 100) / 100;
+      var profit = Math.round((our - cost) * 100) / 100;
+      var margin = our > 0 ? profit / our : 0;
+      var pricing = o.pricing || {};
+      var floor = Number(pricing.floorPrice) || 0;
+      var minPoints = Number(pricing.minPoints) || 0;
+      var reasons = [];
+      if (our < floor - 0.005) reasons.push('本单报价低于底线价 ¥' + Math.round(floor - our).toLocaleString('zh-CN') + '（赚点低于底线 ' + Math.round(minPoints * 100) + '%）');
+      var status = reasons.length ? 'pending' : 'locked';
+      var params = {
+        listAmount: official, unitCost: cost, discount: official > 0 ? our / official : 0,
+        vatRate: settings.vatRate, rebateRate: 0, prepayRatio: settings.prepayRatio,
+        paymentDays: settings.paymentDays, capitalRate: settings.capitalRate, deliveryCost: 0,
+        targetMargin: minPoints, minMargin: minPoints
+      };
+      var result = {
+        dealAmount: our, listAmount: official, unitCost: cost, discount: params.discount,
+        netProfit: profit, netMargin: margin, floorAmount: floor || null, floorError: '',
+        rebate: 0, capitalCost: 0, deliveryCost: 0, targetMargin: minPoints, minMargin: minPoints,
+        prepayAmount: our * params.prepayRatio, tailAmount: our * (1 - params.prepayRatio)
+      };
+      var q = {
+        id: uid('q'), no: this.nextQuoteNo(),
+        customerId: (this.customerByName(o.customerName) || {}).id || '',
+        customerName: String(o.customerName || '').trim(),
+        product: String(o.product || '').trim(),
+        seats: 0, status: status, source: 'ai',
+        createdAt: nowStamp(), updatedAt: nowStamp(),
+        validUntil: E.addDays(E.todayISO(), settings.validityDays),
+        listAmount: official, unitCost: cost, discount: params.discount, dealAmount: our,
+        note: o.note || '',
+        params: params, result: result,
+        tiers: Array.isArray(pricing.tiers) ? pricing.tiers : [],
+        lines: lines, unpriced: unpriced,
+        showInternal: !!o.showInternal,
+        gate: { reasons: reasons, required: status === 'pending', checkedAt: nowStamp() },
+        approval: status === 'locked'
+          ? { status: 'approved', approver: '系统自动', at: nowStamp(), note: '高于底线价，自动锁单' }
+          : { status: 'pending', approver: '', at: '', note: '' },
+        snapshot: {
+          listAmount: official, unitCost: cost, discount: params.discount,
+          vatRate: params.vatRate, rebate: Number(pricing.rebate) || 0,
+          targetPoints: Number(pricing.targetPoints) || 0, minPoints: minPoints,
+          dealAmount: our, netProfit: profit, netMargin: margin, floorAmount: floor
+        }
+      };
+      q.snapshotHash = E.shortHash(JSON.stringify(q.snapshot));
+      st.quotes.unshift(q);
+      if (status === 'pending') this.log('提交 G1 审批', q.customerName + ' · ' + q.no + ' · ' + reasons.join('；'), { tag: 'quote', ref: q.id });
+      else this.log('AI 报价自动锁单', q.customerName + ' · ' + q.no + ' · 本单报价 ' + Math.round(our).toLocaleString('zh-CN') + ' · 毛利 ' + (margin * 100).toFixed(1) + '%', { tag: 'quote', ref: q.id, actor: '系统' });
+      this.save();
+      return q;
+    },
+
     approveQuote: function (id, approver, note) {
       var q = this.quote(id);
       if (!q) return null;

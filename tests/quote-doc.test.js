@@ -86,6 +86,18 @@ test('低于底线进 G1 审批时，推荐档不会被改写成成交价', () =
   assert.ok(rec.dealAmount > q.dealAmount, '推荐档应高于成交价');
 });
 
+test('只有标准档和底线档时（AI 报价推荐价被标价封顶），推荐标记在标准档', () => {
+  const q = quoteAt(1);
+  q.tiers = [
+    { key: 'standard', name: '标准价', discount: 1, dealAmount: 25394, netMargin: 0.185, netProfit: 4400, belowFloor: false, requiresG1: false },
+    { key: 'floor', name: '底线价', discount: 0.9, dealAmount: 22961, netMargin: 0.1, netProfit: 2360, belowFloor: false, requiresG1: true }
+  ];
+  const tiers = E.docTiers(q);
+  assert.deepStrictEqual(tiers.map((t) => t.key), ['standard', 'floor']);
+  assert.ok(tiers[0].primary, '推荐标记应在标准档');
+  assert.ok(!tiers[1].primary, '底线档不该被标成推荐');
+});
+
 test('报价单没存档位时按参数重算，仍然可用', () => {
   const q = quoteAt(1);
   q.tiers = [];
@@ -99,6 +111,37 @@ test('docTiers 不改动报价单里已存的档位（快照不被篡改）', ()
   const before = JSON.stringify(q.tiers);
   E.docTiers(q);
   assert.strictEqual(JSON.stringify(q.tiers), before);
+});
+
+test('AI 多行报价：本单报价高于底线自动锁单，逐行带官网价/本单报价/来源', () => {
+  const lines = [{
+    itemId: 'L1', name: 'ECS 工作节点', qty: 3, unit: '台',
+    officialAmount: 10000, costAmount: 6500, ourAmount: 8500, profitAmount: 2000,
+    profitPoints: 0.2, marginOnDeal: 0.2353, sourceUrl: 'https://buy.cloud.tencent.com/price/cvm/overview', capturedAt: '2026-12-01'
+  }];
+  const pricing = {
+    rebate: 0.35, targetPoints: 0.2, minPoints: 0.1, floorPrice: 7500,
+    tiers: [
+      { key: 'standard', name: '官网价', discount: 1, dealAmount: 10000, netMargin: 0.35 },
+      { key: 'recommended', name: '本单报价', discount: 0.85, dealAmount: 8500, netMargin: 0.2353 },
+      { key: 'floor', name: '底线价', discount: 0.75, dealAmount: 7500, netMargin: 0.1333, requiresG1: true }
+    ]
+  };
+  const q = Store.createAIQuote({ customerName: '测试客户', product: '云资源采购 · 北京 · 包年', lines, unpriced: [], pricing });
+  assert.strictEqual(q.status, 'locked', 'status=' + q.status);
+  assert.strictEqual(q.listAmount, 10000);
+  assert.strictEqual(q.dealAmount, 8500);
+  assert.strictEqual(q.lines[0].ourAmount, 8500);
+  assert.ok(q.lines[0].sourceUrl.indexOf('tencent.com') > 0);
+  assert.strictEqual(q.tiers.length, 3);
+});
+
+test('AI 多行报价：本单报价低于底线进 G1', () => {
+  const lines = [{ itemId: 'L1', name: 'CVM', officialAmount: 10000, costAmount: 6500, ourAmount: 7000, profitAmount: 500, profitPoints: 0.05, sourceUrl: 'https://buy.cloud.tencent.com/price/cvm/overview' }];
+  const pricing = { rebate: 0.35, targetPoints: 0.05, minPoints: 0.1, floorPrice: 7500, tiers: [] };
+  const q = Store.createAIQuote({ customerName: '测试客户', product: '云资源采购', lines, unpriced: [], pricing });
+  assert.strictEqual(q.status, 'pending', 'status=' + q.status);
+  assert.ok(/低于底线/.test(q.gate.reasons[0]), q.gate.reasons.join('；'));
 });
 
 test('源码守卫：客户版报价单用 docTiers，且金额拼接不再多一个加号', () => {

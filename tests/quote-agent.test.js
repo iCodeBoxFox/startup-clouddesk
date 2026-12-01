@@ -33,40 +33,40 @@ const root = path.join(__dirname, '..');
     assert.ok(catalog.length >= 10, '物料目录只有 ' + catalog.length + ' 项');
   });
 
-  test('净利率口径与 engine.js 一致（同一组参数）', () => {
-    const pricing = { vatRate: 0.06, rebateRate: 0.05, prepayRatio: 0.3, paymentDays: 60, capitalRate: 0.08, deliveryCost: 0 };
-    [[6046, 5139], [120000, 96000], [50000, 47000]].forEach(([list, cost]) => {
-      const r = E.calcQuote(Object.assign({ listAmount: list, unitCost: cost, discount: 1 }, pricing));
-      const mine = core.marginAt(list, cost, pricing);
-      assert.ok(Math.abs(mine - r.netMargin) < 1e-9, 'list=' + list + ' cost=' + cost + ' ' + mine + ' vs ' + r.netMargin);
-    });
-  });
-
-  test('按目标净利率反推的成交价与 engine 底价一致', () => {
-    const pricing = { vatRate: 0.06, rebateRate: 0.05, prepayRatio: 0.3, paymentDays: 60, capitalRate: 0.08, deliveryCost: 0 };
-    [0.1, 0.15, 0.3].forEach((m) => {
-      const r = E.calcQuote(Object.assign({ listAmount: 100000, unitCost: 85000, discount: 1, targetMargin: m }, pricing));
-      const mine = core.priceAtMargin(85000, m, pricing);
-      assert.ok(Math.abs(mine - r.floorAmount) < 1e-6, 'margin=' + m + ' ' + mine + ' vs ' + r.floorAmount);
-    });
-  });
-
-  test('CVM 行按北京 4核8GB 包年定价，成本按进货折扣', () => {
-    const req = {
-      customer: '', region: '北京', term: 'year',
-      items: [{ itemId: 'L1', name: 'ECS工作节点', spec: '每台 4 vCPU、8 GiB 内存', quantity: 3, unit: '台' }],
+  test('返点模型：官网价 × (1−R+r) 是本单报价，毛利 = 官网价 × r', () => {
+    const priced = core.priceRequirement({
+      region: '北京', term: 'year',
+      items: [{ itemId: 'L1', name: 'ECS工作节点', spec: '4 vCPU、8 GiB', quantity: 3, unit: '台' }],
       mapping: [{ itemId: 'L1', key: 'cvm', reason: '' }]
-    };
-    const priced = core.priceRequirement(req, kb, { purchaseRatio: 0.85 });
-    assert.strictEqual(priced.lines.length, 1, '应有 1 行已核价');
-    assert.strictEqual(priced.unpriced.length, 0);
-    const l = priced.lines[0];
-    assert.ok(l.skuSpec.indexOf('北京') >= 0, 'skuSpec=' + l.skuSpec);
-    assert.strictEqual(l.listUnit > 0, true);
-    assert.strictEqual(l.qty, 3);
-    assert.ok(Math.abs(l.listAmount - l.listUnit * 3) < 0.01);
-    assert.ok(Math.abs(l.costAmount - l.listAmount * 0.85) < 0.01);
-    assert.ok(Math.abs(priced.totals.listAmount - l.listAmount) < 0.01);
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
+    assert.strictEqual(priced.lines.length, 1);
+    const l = priced.lines[0], official = l.officialAmount;
+    assert.ok(official > 0);
+    assert.ok(Math.abs(l.costAmount - official * 0.65) < 0.02, 'cost=' + l.costAmount);
+    assert.ok(Math.abs(l.ourAmount - official * 0.85) < 0.02, 'our=' + l.ourAmount);
+    assert.ok(Math.abs(l.profitAmount - official * 0.2) < 0.02, 'profit=' + l.profitAmount);
+    assert.ok(Math.abs(l.marginOnDeal - l.profitAmount / l.ourAmount) < 1e-9);
+    assert.strictEqual(l.profitPoints, 0.2);
+    assert.ok(/^https:\/\//.test(l.sourceUrl), '每行都要带官方来源 URL：' + l.sourceUrl);
+    assert.ok(l.capturedAt, '缺快照日期');
+  });
+
+  test('官网价 1 万、返点 35%、赚 20 点 → 报价 8500、毛利 2000', () => {
+    const totals = { officialAmount: 10000, costAmount: 6500, ourAmount: 8500, profitAmount: 2000 };
+    const plan = core.planPricing(totals, { rebate: 0.35, targetPoints: 0.2, minPoints: 0.1 });
+    assert.strictEqual(Math.round(plan.customerDiscount * 100), 15);
+    assert.strictEqual(Math.round(plan.marginOnDeal * 1000) / 10, 23.5);
+    assert.strictEqual(Math.round(plan.floorPrice), 7500);
+    assert.deepStrictEqual(plan.tiers.map((t) => t.key), ['standard', 'recommended', 'floor']);
+    assert.strictEqual(plan.tiers[0].dealAmount, 10000);
+    assert.strictEqual(plan.tiers[1].dealAmount, 8500);
+    assert.strictEqual(Math.round(plan.tiers[2].dealAmount), 7500);
+  });
+
+  test('目标赚点高于可拿返点时告警', () => {
+    const plan = core.planPricing({ officialAmount: 10000, costAmount: 6500, ourAmount: 10700, profitAmount: 4200 },
+      { rebate: 0.35, targetPoints: 0.42, minPoints: 0.1 });
+    assert.ok(plan.warnings.some((w) => w.indexOf('高于可拿返点') >= 0), plan.warnings.join('；'));
   });
 
   test('按容量计价的物料：单位对不上拒绝定价，对得上按容量×月数算', () => {
@@ -74,7 +74,7 @@ const root = path.join(__dirname, '..');
       region: '北京', term: 'year',
       items: [{ itemId: 'L1', name: '工作节点系统盘', spec: '每台一块 80 GiB，共 3 块', quantity: 3, unit: '块' }],
       mapping: [{ itemId: 'L1', key: 'cbs-ssd', reason: '' }]
-    }, kb, {});
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
     assert.strictEqual(bad.lines.length, 0, '「3 块」不能直接乘硬盘单价');
     assert.ok(/容量|GiB/.test(bad.unpriced[0].reason), bad.unpriced[0].reason);
 
@@ -82,10 +82,11 @@ const root = path.join(__dirname, '..');
       region: '北京', term: 'year',
       items: [{ itemId: 'L1', name: '工作节点系统盘', spec: '3 块 × 80 GiB', quantity: 240, unit: 'GiB', note: '3 块 × 80 GiB' }],
       mapping: [{ itemId: 'L1', key: 'cbs-ssd', reason: '' }]
-    }, kb, {});
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
     assert.strictEqual(good.lines.length, 1);
     assert.strictEqual(good.lines[0].qty, 240);
-    assert.strictEqual(good.lines[0].listAmount, 240 * 1 * 12);
+    assert.strictEqual(good.lines[0].officialAmount, 240 * 1 * 12);
+    assert.strictEqual(good.lines[0].ourAmount, Math.round(240 * 12 * 0.85 * 100) / 100);
   });
 
   test('每日用量换算成每月用量（GB/日 → GB/月）', () => {
@@ -112,18 +113,6 @@ const root = path.join(__dirname, '..');
       assert.ok(u.reason && u.reason.length > 0, '待核价必须写原因：' + JSON.stringify(u));
       assert.ok(u.listAmount === undefined, '待核价不能带金额');
     });
-  });
-
-  test('目标净利率高于官方价能做到的上限时如实告警，推荐价封顶在标价', () => {
-    const plan = core.planPricing({ listAmount: 6046, costAmount: 5139 }, { targetMargin: 0.3, minMargin: 0.1 });
-    assert.ok(plan.marginAtList < 0.3, '标价净利率应低于 30%：' + plan.marginAtList);
-    assert.ok(plan.targetPrice > 6046, '30% 对应成交价应高于标价：' + plan.targetPrice);
-    assert.ok(Math.abs(plan.recommendation - 6046) < 0.01, '推荐价应封顶在标价');
-    assert.ok(plan.warnings.length >= 1, '应给出做不到 30% 的告警');
-    assert.strictEqual(plan.tiers[0].key, 'standard');
-    assert.ok(plan.tiers.every((t) => Number.isFinite(t.dealAmount)), '档位金额不能是 NaN');
-    const floor = plan.tiers.filter((t) => t.key === 'floor')[0];
-    assert.ok(floor && floor.netMargin <= 0.100001 && floor.netMargin >= 0.099, '底线档净利率应约 10%：' + (floor && floor.netMargin));
   });
 
   test('模型输出校验：非法 key 置空、缺映射补齐、数量类型收敛', () => {
