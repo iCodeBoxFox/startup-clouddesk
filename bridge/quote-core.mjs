@@ -189,6 +189,21 @@ export function pickSpec(specs, want) {
   return list.slice().sort((a, b) => rank(a) - rank(b) || a.priceMonth - b.priceMonth)[0];
 }
 
+/* 阶梯累进：按 GB/月 用量落在哪几档，逐档乘单价 */
+export function tieredAmount(qty, tiers) {
+  let left = Number(qty) || 0, prev = 0, sum = 0;
+  for (const t of tiers || []) {
+    const upTo = t.upTo == null ? Infinity : Number(t.upTo);
+    const span = Math.min(left, upTo - prev);
+    if (span <= 0) { prev = upTo; continue; }
+    sum += span * Number(t.price || 0);
+    left -= span;
+    prev = upTo;
+    if (left <= 0) break;
+  }
+  return sum;
+}
+
 function serviceAnnual(sku, qty) {
   const price = num(sku.price);
   if (price == null || price < 0) return null;
@@ -361,7 +376,16 @@ export function priceRequirement(requirement, kb, opts) {
     }
     let cap = { ok: true, qty: 1 };
     let annual = null, matched = null, monthly = null, basis = '元/' + (sku.unit || '');
-    if (sku.pricingModel === 'spec-table' || sku.pricingModel === 'per-gb') {
+    if (sku.pricingModel === 'tiered') {
+      const cap3 = capacityQty(item, sku);
+      if (!cap3.ok) { unpriced.push(Object.assign({}, base, { key, reason: cap3.reason })); return; }
+      const gb = cap3.qty || 0;
+      monthly = tieredAmount(gb, sku.tiers);
+      annual = monthly * 12;
+      matched = { memGB: gb, type: '阶梯' };
+      basis = '元/阶梯累进';
+      cap = { ok: true, qty: 1 };
+    } else if (sku.pricingModel === 'spec-table' || sku.pricingModel === 'per-gb') {
       const want = parseSpec(item.spec + ' ' + item.name + ' ' + (item.note || ''));
       if (!want.memGB && !want.cpu) {
         unpriced.push(Object.assign({}, base, { key, reason: '没识别到内存/核数规格，没法按规格表计价' }));

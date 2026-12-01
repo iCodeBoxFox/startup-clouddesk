@@ -427,11 +427,34 @@
       "purchase": 0.85,
       "sourceUrl": "https://cloud.tencent.com/document/product/228/2949",
       "capturedAt": "2026-12-01",
-      "priceNote": "中国内地 0–2TB 阶梯 0.21 元/GB；HTTPS 请求费另计",
-      "note": "HTTPS 请求数单独计费（单价未取到），年价未含；包年可买流量包",
+      "priceNote": "中国内地按流量阶梯累进：0–2TB 0.21、2–10TB 0.20、10–50TB 0.18、50–100TB 0.15、≥100TB 0.11 元/GB",
+      "note": "阶梯累进计价（超出部分按下一档），月用量按 GB 计",
       "sourceTitle": "内容分发网络 CDN 计费说明",
-      "sourceLocator": "中国内地按流量阶梯：0–2TB 0.21 元/GB",
-      "verifiedFrom": "doc"
+      "sourceLocator": "按流量计费 → 中国内地 CN 阶梯：0–2TB 0.21、2–10TB 0.20、10–50TB 0.18、50–100TB 0.15、≥100TB 0.11",
+      "verifiedFrom": "doc",
+      "pricingModel": "tiered",
+      "tiers": [
+        {
+          "upTo": 2048,
+          "price": 0.21
+        },
+        {
+          "upTo": 10240,
+          "price": 0.2
+        },
+        {
+          "upTo": 51200,
+          "price": 0.18
+        },
+        {
+          "upTo": 102400,
+          "price": 0.15
+        },
+        {
+          "upTo": null,
+          "price": 0.11
+        }
+      ]
     },
     {
       "key": "tke-intranet",
