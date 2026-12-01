@@ -300,7 +300,16 @@
           ourAmount: Number(l.ourAmount) || 0, profitAmount: Number(l.profitAmount) || 0,
           profitPoints: Number(l.profitPoints) || 0, marginOnDeal: Number(l.marginOnDeal) || 0,
           customerDiscount: Number(l.customerDiscount) || 0, sourceUrl: String(l.sourceUrl || '').slice(0, 300),
-          capturedAt: String(l.capturedAt || '').slice(0, 30)
+          capturedAt: String(l.capturedAt || '').slice(0, 30),
+          officialUnit: Number(l.officialUnit) || 0,
+          unitBasis: String(l.unitBasis || '').slice(0, 40),
+          rebateAmount: Number(l.rebateAmount) || 0,
+          markupAmount: Number(l.markupAmount) || 0,
+          customerDiscountAmount: Number(l.customerDiscountAmount) || 0,
+          sourceTitle: String(l.sourceTitle || '').slice(0, 160),
+          sourceLocator: String(l.sourceLocator || '').slice(0, 300),
+          itemIds: Array.isArray(l.itemIds) ? l.itemIds.slice(0, 20) : [],
+          parts: Array.isArray(l.parts) ? l.parts.slice(0, 20).map(function (p) { return { name: String(p.name || '').slice(0, 80), qty: Number(p.qty) || 0 }; }) : []
         };
       });
       var unpriced = (Array.isArray(o.unpriced) ? o.unpriced : []).map(function (u) {

@@ -873,6 +873,21 @@
     return '<a href="' + esc(l.sourceUrl) + '" target="_blank" rel="noopener" title="' + esc(l.sourceUrl) + '">' + esc(host) + '</a>';
   }
 
+  /* 一行的扣减明细：官网单价 → 官网价 → 返点 → 加点 → 本单报价 → 毛利 → 来源 */
+  function aiBreakdown(l) {
+    var rebatePct = Number(l.officialAmount) > 0 ? Number(l.rebateAmount) / Number(l.officialAmount) : 0;
+    var parts = [
+      '官网单价 ' + fmtMoney(l.officialUnit, 2) + ' ' + esc(l.unitBasis || '') + ' × ' + (l.qty || 0) + ' ' + esc(l.unit || '') + ' = <b>' + fmtMoney(l.officialAmount) + '</b>',
+      '− 渠道返点 ' + fmtPct(rebatePct, 0) + '：−' + fmtMoney(l.rebateAmount) + ' → 成本 ' + fmtMoney(l.costAmount),
+      '+ 我方加点：+' + fmtMoney(l.markupAmount),
+      '= 本单报价 <b>' + fmtMoney(l.ourAmount) + '</b>（客户折扣 ' + fmtPct(l.customerDiscount, 1) + '，优惠 ' + fmtMoney(l.customerDiscountAmount) + '）',
+      '毛利 <b>' + fmtMoney(l.profitAmount) + '</b> · 毛利率 ' + fmtPct(l.marginOnDeal, 1)
+    ];
+    if (l.parts && l.parts.length > 1) parts.push('这是聚合报价，合并了 ' + l.parts.length + ' 行：' + l.parts.map(function (p) { return esc(p.name) + ' × ' + p.qty; }).join('、'));
+    var src = '来源：<a href="' + esc(l.sourceUrl || '') + '" target="_blank" rel="noopener">' + esc(l.sourceTitle || l.sourceUrl || '—') + '</a>' + (l.sourceLocator ? ' · ' + esc(l.sourceLocator) : '');
+    return '<div class="ai-break"><ul>' + parts.map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ul><div class="tiny muted">' + src + '</div></div>';
+  }
+
   function aiResultHTML(st) {
     if (st.error) {
       return '<div class="card"><div class="card-body"><div class="risk-box risk-danger">' + icon('alert') + '<div><b>报价没跑通。</b>' + esc(st.error) + (st.hint ? '<br><span class="tiny muted">' + esc(st.hint) + '</span>' : '') + '</div></div><div class="row wrap mt-3"><button class="btn btn-outline" type="button" data-action="ai-reconnect">' + icon('refresh') + '重试连接</button><button class="btn btn-ghost" type="button" data-action="ai-run">重新解析</button></div></div></div>';
@@ -884,18 +899,35 @@
     if (!r) return '';
     var req = r.requirement || {}, items = req.items || [], lines = r.lines || [], unpriced = r.unpriced || [], pricing = r.pricing || {}, totals = r.totals || {};
     var byId = {};
-    lines.forEach(function (l) { byId[l.itemId] = { line: l, ok: true }; });
+    lines.forEach(function (l) {
+      var ids = l.itemIds && l.itemIds.length ? l.itemIds : [l.itemId];
+      ids.forEach(function (id) { byId[id] = { line: l, ok: true, merged: ids.length > 1 }; });
+    });
     unpriced.forEach(function (u) { byId[u.itemId] = { line: u, ok: false }; });
+    var seenLines = [];
     var rows = items.map(function (it, i) {
       var hit = byId[it.itemId] || {};
       var l = hit.line || {};
+      var dup = hit.ok && seenLines.indexOf(l) >= 0;
+      if (hit.ok && !dup) seenLines.push(l);
+      var quoted = hit.ok && !dup;
+      var statusCell;
+      if (quoted) {
+        statusCell = '<span class="status st-ok">已核价</span>' + (l.parts && l.parts.length > 1 ? '<br><span class="tiny muted">聚合 ' + l.parts.length + ' 行</span>' : '');
+      } else if (dup) {
+        statusCell = '<span class="status st-neutral">已并入上一行</span>';
+      } else {
+        statusCell = '<span class="status st-warn">待核价</span><br><span class="muted">' + esc((l.reason || '知识库没有对应物料')) + '</span>';
+      }
       return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(it.name) + '</b></td>' +
         '<td class="tiny">' + aiSpecNote(it) + '</td>' +
         '<td class="num">' + (it.quantity == null ? '—' : it.quantity) + ' ' + esc(it.unit || '') + '</td>' +
-        '<td class="num">' + (hit.ok ? fmtMoney(l.officialAmount) : '—') + '</td>' +
-        '<td class="num">' + (hit.ok ? fmtMoney(l.ourAmount) : '—') + '</td>' +
-        '<td class="num">' + (hit.ok ? fmtPct(l.profitPoints, 0) : '—') + '</td>' +
-        '<td class="tiny">' + (hit.ok ? aiSourceCell(l) : '<span class="status st-warn">待核价</span><br><span class="muted">' + esc(l.reason || '知识库没有对应物料') + '</span>') + '</td></tr>';
+        '<td class="num">' + (quoted ? fmtMoney(l.officialAmount) : '—') + '</td>' +
+        '<td class="num">' + (quoted ? fmtMoney(l.ourAmount) : '—') + '</td>' +
+        '<td class="num">' + (quoted ? fmtPct(l.profitPoints, 0) : '—') + '</td>' +
+        '<td class="tiny">' + (quoted ? aiSourceCell(l) + (l.parts && l.parts.length > 1 ? '<br><span class="tiny muted">聚合 ' + l.parts.length + ' 行</span>' : '') : statusCell) + '</td>' +
+        '<td class="tiny">' + (quoted ? '<a href="#" data-action="ai-break" data-ai="' + i + '">明细</a>' : '') + '</td></tr>' +
+        (quoted ? '<tr class="ai-break-row" data-break="' + i + '" hidden><td colspan="9">' + aiBreakdown(l) + '</td></tr>' : '');
     }).join('');
     var warnings = pricing.warnings || [];
     var questions = req.questions || [];
@@ -912,7 +944,7 @@
       '<div class="card-head"><div><h3>报价结果</h3><div class="sub">' + esc(r.model || '') + ' · ' + esc(String(r.elapsedMs || 0)) + 'ms · 可拿返点 ' + fmtPct(pricing.rebate, 0) + ' · 目标赚点 ' + fmtPct(pricing.targetPoints, 0) + ' · 知识库快照 ' + esc((r.kb && r.kb.capturedAt) || '') + '</div></div>' +
         '<div class="row wrap"><button class="btn btn-outline btn-sm" type="button" data-action="ai-run">' + icon('refresh') + '重新解析</button><button class="btn btn-primary btn-sm" type="button" data-action="ai-apply">' + icon('file') + '生成客户版报价单</button></div></div>' +
       '<div class="card-body">' + head +
-        '<div class="table-wrap mt-3"><table class="data-table"><thead><tr><th>#</th><th>项目</th><th>规格 / 原文条件</th><th class="num">数量</th><th class="num">官网价（年）</th><th class="num">本单报价（年）</th><th class="num">赚点</th><th>知识来源</th></tr></thead><tbody>' + (rows || '<tr><td colspan="8" class="muted">模型没有拆出需求行</td></tr>') + '</tbody></table></div>' +
+        '<div class="table-wrap mt-3"><table class="data-table"><thead><tr><th>#</th><th>项目</th><th>规格 / 原文条件</th><th class="num">数量</th><th class="num">官网价（年）</th><th class="num">本单报价（年）</th><th class="num">赚点</th><th>知识来源</th><th></th></tr></thead><tbody>' + (rows || '<tr><td colspan="9" class="muted">模型没有拆出需求行</td></tr>') + '</tbody></table></div>' +
         (warnings.length ? '<div class="risk-box risk-warn mt-3">' + icon('alert') + '<div>' + warnings.map(esc).join('<br>') + '</div></div>' : '') +
         (questions.length ? '<details class="mt-3"><summary style="cursor:pointer;font-size:13px;color:var(--muted)">要先问客户的 ' + questions.length + ' 个问题</summary><ul class="mt-2" style="margin:8px 0 0;padding-left:20px;font-size:13px">' + questions.map(function (q) { return '<li>' + esc(q) + '</li>'; }).join('') + '</ul></details>' : '') +
         (req.assumptions && req.assumptions.length ? '<p class="help mt-2">假设：' + req.assumptions.map(esc).join('；') + '</p>' : '') +
@@ -1062,6 +1094,15 @@
     else if (t.id === 'aiTargetPoints') st.targetPoints = clamp(num(t.value), 0, 99);
     else if (t.id === 'aiMinPoints') st.minPoints = clamp(num(t.value), 0, 99);
     else if (t.id === 'aiInternal') st.showInternal = !!t.checked;
+  });
+
+  document.addEventListener('click', function (e) {
+    var el = e.target && e.target.closest && e.target.closest('[data-action="ai-break"]');
+    if (!el) return;
+    e.preventDefault();
+    var i = el.getAttribute('data-ai');
+    var row = document.querySelector('[data-break="' + i + '"]');
+    if (row) row.hidden = !row.hidden;
   });
 
   document.addEventListener('change', function (e) {
@@ -1341,6 +1382,20 @@
           return '<tr><td>' + tierName + (isRec ? '<br><span style="color:#2457f5;font-size:12px">推荐</span>' : '') + '</td><td>' + esc(q.product) + seatSuffix + tierService + '。</td><td class="num">' + fmtMoney(t.dealAmount) + '</td><td>' + (t.key === 'floor' ? '100% 预付' : '预付 ' + Math.round(q.params.prepayRatio * 100) + '%，尾款 ' + q.params.paymentDays + ' 天') + '</td></tr>';
         }).join('') +
       '</tbody></table>' +
+      (q.lines && q.lines.length
+        ? (function () {
+          var internal = !!q.showInternal;
+          var head = '<tr><th style="width:15%">项目</th><th style="width:14%">官网单价</th><th style="width:7%">数量</th><th class="num" style="width:12%">官网价（年）</th>' + (internal ? '<th class="num">渠道返点</th><th class="num">我方加点</th><th class="num">毛利</th>' : '') + '<th class="num" style="width:12%">本单报价（年）</th><th>来源页面 / 位置</th></tr>';
+          var body = q.lines.map(function (l) {
+            var off = Number(l.officialAmount != null ? l.officialAmount : l.listAmount) || 0;
+            var ours = Number(l.ourAmount != null ? l.ourAmount : l.listAmount) || 0;
+            return '<tr><td>' + esc(l.name) + '</td><td>' + fmtMoney(l.officialUnit, 2) + ' ' + esc(l.unitBasis || '') + '</td><td class="num">' + (l.qty || '') + ' ' + esc(l.unit || '') + '</td><td class="num">' + fmtMoney(off) + '</td>' +
+              (internal ? '<td class="num">−' + fmtMoney(l.rebateAmount) + '</td><td class="num">+' + fmtMoney(l.markupAmount) + '</td><td class="num">' + fmtMoney(l.profitAmount) + '</td>' : '') +
+              '<td class="num">' + fmtMoney(ours) + '</td><td class="tiny">' + esc(l.sourceTitle || '') + (l.sourceLocator ? '<br>' + esc(l.sourceLocator) : '') + '</td></tr>';
+          }).join('');
+          return '<h4>计价依据与来源</h4><table class="doc-basis"><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
+        })()
+        : '') +
       '<h4>推荐方案</h4>' +
       '<p style="margin:0 0 6px">推荐方案：' + (rec ? (rec.name || (rec.key === 'standard' ? '标准档' : (rec.key === 'recommended' ? '推荐档' : '基础档'))) : '推荐档') + ' ' + fmtMoney(rec ? rec.dealAmount : q.dealAmount) + '（含 ' + Math.round(q.params.vatRate * 100) + '% 增值税）。含 7×12 小时工单响应、季度用量复盘、到期前 90/60/30/7 天续费提醒。</p>' +
       '<h4>付款与开票</h4>' +

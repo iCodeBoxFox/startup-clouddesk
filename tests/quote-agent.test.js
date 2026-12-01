@@ -96,6 +96,65 @@ const root = path.join(__dirname, '..');
     assert.ok(c.converted);
   });
 
+  test('同一资源买了多次会合并成一行：两台 CVM 规格相同 → 一台聚合行', () => {
+    const priced = core.priceRequirement({
+      region: '北京', term: 'year',
+      items: [
+        { itemId: 'L1', name: 'ECS 工作节点', spec: '4 vCPU、8 GiB', quantity: 2, unit: '台' },
+        { itemId: 'L2', name: '其他节点', spec: '4 vCPU、8 GiB', quantity: 1, unit: '台' }
+      ],
+      mapping: [{ itemId: 'L1', key: 'cvm', reason: '' }, { itemId: 'L2', key: 'cvm', reason: '' }]
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
+    assert.strictEqual(priced.lines.length, 1, '应合并成 1 行');
+    assert.strictEqual(priced.lines[0].qty, 3);
+    assert.strictEqual(priced.lines[0].parts.length, 2);
+    assert.ok(priced.lines[0].name.indexOf('ECS 工作节点') >= 0 && priced.lines[0].name.indexOf('其他节点') >= 0, priced.lines[0].name);
+  });
+
+  test('两块云硬盘（240 + 20 GiB）合并成 260 GiB 一行', () => {
+    const priced = core.priceRequirement({
+      region: '北京', term: 'year',
+      items: [
+        { itemId: 'L1', name: '系统盘', spec: '80 GiB × 3', quantity: 240, unit: 'GiB' },
+        { itemId: 'L2', name: '数据盘', spec: '20 GiB', quantity: 20, unit: 'GiB' }
+      ],
+      mapping: [{ itemId: 'L1', key: 'cbs-ssd', reason: '' }, { itemId: 'L2', key: 'cbs-ssd', reason: '' }]
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
+    assert.strictEqual(priced.lines.length, 1);
+    assert.strictEqual(priced.lines[0].qty, 260);
+    assert.strictEqual(priced.lines[0].officialAmount, 260 * 12);
+  });
+
+  test('逐行扣减明细：官网价 − 渠道返点 + 我方加点 = 本单报价，毛利 = 加点', () => {
+    const priced = core.priceRequirement({
+      region: '北京', term: 'year',
+      items: [{ itemId: 'L1', name: 'ECS 工作节点', spec: '4 vCPU、8 GiB', quantity: 3, unit: '台' }],
+      mapping: [{ itemId: 'L1', key: 'cvm', reason: '' }]
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
+    const l = priced.lines[0];
+    assert.ok(Math.abs(l.rebateAmount - l.officialAmount * 0.35) < 0.02, 'rebate=' + l.rebateAmount);
+    assert.ok(Math.abs(l.markupAmount - l.officialAmount * 0.2) < 0.02, 'markup=' + l.markupAmount);
+    assert.ok(Math.abs(l.officialAmount - l.rebateAmount + l.markupAmount - l.ourAmount) < 0.02, '官网−返点+加点≠本单');
+    assert.ok(Math.abs(l.profitAmount - l.markupAmount) < 0.02, '毛利应等于加点');
+    assert.ok(l.customerDiscountAmount > 0);
+    assert.ok(l.unitBasis && l.unitBasis.indexOf('元') === 0, 'unitBasis=' + l.unitBasis);
+  });
+
+  test('每行带来源页面与页面位置，不是只给一个首页', () => {
+    const priced = core.priceRequirement({
+      region: '北京', term: 'year',
+      items: [
+        { itemId: 'L1', name: 'ECS 工作节点', spec: '4 vCPU、8 GiB', quantity: 3, unit: '台' },
+        { itemId: 'L2', name: '对象存储', spec: '100 GB/月', quantity: 100, unit: 'GB/月' }
+      ],
+      mapping: [{ itemId: 'L1', key: 'cvm', reason: '' }, { itemId: 'L2', key: 'cos', reason: '' }]
+    }, kb, { rebate: 0.35, targetPoints: 0.2 });
+    const cvm = priced.lines[0];
+    assert.ok(/^https:\/\/buy\.cloud\.tencent\.com\/price\/cvm/.test(cvm.sourceUrl), cvm.sourceUrl);
+    assert.ok(cvm.sourceLocator.indexOf('北京') >= 0 && cvm.sourceLocator.indexOf('包年') >= 0, cvm.sourceLocator);
+    assert.ok(cvm.sourceTitle.indexOf('CVM') >= 0, cvm.sourceTitle);
+  });
+
   test('知识库缺价 / 缺数量 / 未映射 一律进待核价，不编价格', () => {
     const req = {
       region: '北京', term: 'year',

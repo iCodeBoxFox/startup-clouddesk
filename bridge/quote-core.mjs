@@ -175,28 +175,70 @@ export function priceRequirement(requirement, kb, opts) {
   const lines = [];
   const unpriced = [];
 
-  function pushLine(base, key, skuName, skuSpec, officialUnit, officialAmount, sourceUrl, capturedAt, extra) {
+  function pushLine(base, key, skuName, skuSpec, officialUnit, officialAmount, unitBasis, src, extra) {
     const official = round2(officialAmount);
-    const cost = round2(official * (1 - rebate));
-    const our = round2(official * (1 - rebate + targetPoints));
+    const qty = Number(base.qty) || 0;
+    const rebateAmt = round2(official * rebate);
+    const cost = round2(official - rebateAmt);
+    const markup = round2(official * targetPoints);
+    const our = round2(cost + markup);
     const profit = round2(our - cost);
     lines.push(Object.assign({}, base, {
       key,
       skuName,
       skuSpec,
       officialUnit: round2(officialUnit),
+      unitBasis,
+      annualPerQty: qty > 0 ? round2(official / qty) : 0,
+      qty,
       officialAmount: official,
+      rebateAmount: rebateAmt,
       costAmount: cost,
+      markupAmount: markup,
       ourAmount: our,
+      customerDiscountAmount: round2(official - our),
       profitAmount: profit,
       profitPoints: targetPoints,
       marginOnDeal: our > 0 ? profit / our : 0,
       customerDiscount: official > 0 ? (official - our) / official : 0,
-      sourceUrl: sourceUrl || '',
-      sourceName: skuName,
-      capturedAt: capturedAt || '',
+      sourceUrl: (src && src.url) || '',
+      sourceTitle: (src && src.title) || skuName,
+      sourceLocator: (src && src.locator) || '',
+      capturedAt: (src && src.capturedAt) || '',
+      parts: [{ itemId: base.itemId, name: base.name, spec: base.spec, qty: qty }],
       status: 'quoted'
     }, extra || {}));
+  }
+
+  /* 同一资源买了多次（同一机型/同一云硬盘 SKU）合并成一行，数量相加，保留原始行做明细 */
+  function mergeSameResource(lines) {
+    const byKey = new Map();
+    const out = [];
+    lines.forEach((l) => {
+      const k = l.groupKey;
+      const hit = byKey.get(k);
+      if (!hit) { byKey.set(k, l); out.push(l); return; }
+      hit.qty = round2(hit.qty + l.qty);
+      hit.parts = hit.parts.concat(l.parts);
+      hit.itemIds = (hit.itemIds || [hit.itemId]).concat(l.itemId);
+      hit.note = (hit.note ? hit.note + '；' : '') + (l.note || '');
+    });
+    out.forEach((l) => {
+      l.officialAmount = round2(l.annualPerQty * l.qty);
+      l.rebateAmount = round2(l.officialAmount * rebate);
+      l.costAmount = round2(l.officialAmount - l.rebateAmount);
+      l.markupAmount = round2(l.officialAmount * targetPoints);
+      l.ourAmount = round2(l.costAmount + l.markupAmount);
+      l.customerDiscountAmount = round2(l.officialAmount - l.ourAmount);
+      l.profitAmount = round2(l.ourAmount - l.costAmount);
+      l.marginOnDeal = l.ourAmount > 0 ? l.profitAmount / l.ourAmount : 0;
+      l.customerDiscount = l.officialAmount > 0 ? (l.officialAmount - l.ourAmount) / l.officialAmount : 0;
+      if (l.parts.length > 1) {
+        l.name = l.parts.map((p) => p.name).join(' / ');
+        l.spec = l.parts.map((p) => (p.qty ? p.qty + ' ' + l.unit : '') + ' · ' + (p.spec || '')).join('；');
+      }
+    });
+    return out;
   }
 
   items.forEach((item, i) => {
@@ -225,8 +267,14 @@ export function priceRequirement(requirement, kb, opts) {
       }
       pushLine(Object.assign({}, base, { qty, unit: '台' }), key, '腾讯云 CVM',
         hit.row[1] + ' · ' + hit.row[2] + ' · ' + hit.region.name + ' · ' + TERM_LABEL[term],
-        hit.unit, hit.unit * qty, (kb.cvm && kb.cvm.sourceUrl) || '', (kb.cvm && kb.cvm.capturedAt) || '',
-        { unitPriceNote: '官网 ' + TERM_LABEL[term] + '单价 × ' + qty + ' 台' });
+        hit.unit, hit.unit * qty, '元/台/' + TERM_LABEL[term],
+        {
+          url: (kb.cvm && kb.cvm.sourceUrl) || '',
+          title: '腾讯云 CVM 价格总览（' + TERM_LABEL[term] + '）',
+          locator: '价格总览 → 地域「' + hit.region.name + '」→ ' + hit.row[0] + ' → ' + hit.row[1] + ' → ' + TERM_LABEL[term],
+          capturedAt: (kb.cvm && kb.cvm.capturedAt) || ''
+        },
+        { groupKey: 'cvm|' + hit.region.name + '|' + cpuMem + '|' + term, cpuMem: cpuMem });
       return;
     }
 
@@ -244,21 +292,32 @@ export function priceRequirement(requirement, kb, opts) {
       unit: sku.unit,
       note: (base.note || (cap.converted ? '原文 ' + qty + ' ' + (item.unit || '') : '')).slice(0, 200)
     }), key, sku.name, sku.spec || '', annual / (cap.qty || 1), annual,
-      sku.sourceUrl || '', sku.capturedAt || (kb.services && kb.services.capturedAt) || '',
-      { priceNote: sku.priceNote || '' });
+      '元/' + (sku.unit || ''),
+      {
+        url: sku.sourceUrl || '',
+        title: sku.sourceTitle || sku.name,
+        locator: sku.sourceLocator || '',
+        capturedAt: sku.capturedAt || (kb.services && kb.services.capturedAt) || ''
+      },
+      { groupKey: 'svc|' + key + '|' + (sku.unit || ''), priceNote: sku.priceNote || '' });
   });
 
+  const merged = mergeSameResource(lines);
+
   const totals = {
-    officialAmount: round2(lines.reduce((a, l) => a + l.officialAmount, 0)),
-    costAmount: round2(lines.reduce((a, l) => a + l.costAmount, 0)),
-    ourAmount: round2(lines.reduce((a, l) => a + l.ourAmount, 0)),
-    profitAmount: round2(lines.reduce((a, l) => a + l.profitAmount, 0)),
-    lines: lines.length,
+    officialAmount: round2(merged.reduce((a, l) => a + l.officialAmount, 0)),
+    costAmount: round2(merged.reduce((a, l) => a + l.costAmount, 0)),
+    ourAmount: round2(merged.reduce((a, l) => a + l.ourAmount, 0)),
+    profitAmount: round2(merged.reduce((a, l) => a + l.profitAmount, 0)),
+    rebateAmount: round2(merged.reduce((a, l) => a + l.rebateAmount, 0)),
+    customerDiscountAmount: round2(merged.reduce((a, l) => a + l.customerDiscountAmount, 0)),
+    lines: merged.length,
+    mergedFrom: lines.length,
     unpriced: unpriced.length
   };
   totals.marginOnDeal = totals.ourAmount > 0 ? totals.profitAmount / totals.ourAmount : 0;
   totals.customerDiscount = totals.officialAmount > 0 ? (totals.officialAmount - totals.ourAmount) / totals.officialAmount : 0;
-  return { region, term, rebate, targetPoints, lines, unpriced, totals };
+  return { region, term, rebate, targetPoints, lines: merged, unpriced, totals };
 }
 
 /**
