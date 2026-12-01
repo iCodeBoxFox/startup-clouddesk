@@ -1,0 +1,6 @@
+.DS_Store
+*.bak
+*.bak-*
+bridge/config.db
+bridge/__pycache__/
+bridge/topic-pool.json

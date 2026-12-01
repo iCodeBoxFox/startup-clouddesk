@@ -60,6 +60,19 @@ ssh root@101.200.189.184 'systemctl restart clouddesk-api'
 5. 推理型模型（deepseek-flash）会先花 completion token 思考：`/quote` 和 `/generate` 的 `max_tokens` 都给到 32000（`/generate` 可用 `GENERATE_MAX_TOKENS` 覆盖）。给少了思考会把额度吃光，`content` 是空串或 JSON 被截断，页面就报「模型输出无法 JSON.parse」。`/generate` 的 AbortSignal 超时默认 150s（`GENERATE_TIMEOUT_MS`），`app-views.js` 里 `/generate` 的 timeout 必须不小于它；模型只思考不输出时，接口错误会带 `finish_reason` / `reasoning_tokens` / `max_tokens`。
 6. 超时分层：前端 `app-views.js` 160s > 服务端 `GENERATE_TIMEOUT_MS` 150s；nginx `/clouddesk-api/` 的 `proxy_read_timeout` 170s > 服务端 150s。nginx 比服务端短时会先返回 504，服务端的错误原因到不了页面。nginx 配置在 `/etc/nginx/startup-studio.d/10-clouddesk-api.conf`。
 
+## 台账发布：图文（不需要视频）
+
+抖音 / 小红书 / 视频号的发布页是「先有图片才出现标题正文」，而且未登录时整页是登录墙。`POST /publish` 现在的流程：
+
+1. 打开平台发布页，先判断登录墙：命中就返回 `needsLogin=true`，台账记「未登录：先扫码登录，再点「重试发布」」，不再误报「请先选择视频或图片」。
+2. 图文平台自动用服务端 Chrome 渲染一张 1080×1440 封面图（标题 + 选题 + 三个支点 + 品牌），存 `~/.clouddesk/outbox/<时间>-<平台>-cover.png`。
+3. 通过 CDP 把封面图设进页面的 `input[type=file]`（必要时先点「发布图文」页签），等标题/正文输入框出现后填入，`PUBLISH_AUTO=1` 时点发布并检测成功页。
+4. 返回 `needsLogin / uploaded / published / coverFile / cover`（cover 是给页面预览的 data URL），台账按结果记「待确认」或「失败」；失败的记录在台账有「重试发布」，会先删掉失败记录再去重发。
+5. 本地自测页 `http://127.0.0.1:4318/mock-media` 模拟「先选图才出现输入框」，`node tests/publish-image-text.test.js` 会真开 headless Chrome 跑一遍（没有 Chrome 会显式跳过）。
+
+**登录是前提**：服务端 Chrome 的账号在 `/root/.clouddesk/chrome-profile`，工作台里点「先登录平台」出二维码，用手机扫码；登录态跨重启保留。四个平台各自登录一次，之后台账发布才能落库为「待确认/已发布」。
+
+
 
 ## 部署已知问题（2026-12-01）
 

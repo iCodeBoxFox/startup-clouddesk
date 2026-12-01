@@ -792,8 +792,9 @@
     refresh();
     toast('正在自动发布到 ' + pname + '…', 'ok');
     return CD.bridge.call('/publish', {
-      method: 'POST', timeout: 120000,
-      body: { platform: row.platform, title: v.title, body: v.body, tags: v.tags, topic: pack.topic, autoPublish: CD.bridge.config().auto }
+      // 图文平台会先生成封面图再上传，给足时间
+      method: 'POST', timeout: 180000,
+      body: { platform: row.platform, title: v.title, body: v.body, tags: v.tags, topic: pack.topic, points: pack.points || [], autoPublish: CD.bridge.config().auto }
     }).then(function (res) {
       return recordPlanPublish(row, pack, v, res);
     }).catch(function (err) {
@@ -974,7 +975,8 @@
             var act = '';
             if (x.status === 'failed') {
               act = x.mode === 'bridge'
-                ? '<button class="btn btn-outline btn-sm" data-action="copy-ledger" data-id="' + x.id + '">' + icon('copy') + '复制文案</button>'
+                ? '<button class="btn btn-primary btn-sm" data-action="republish-content" data-id="' + x.id + '">' + icon('refresh') + '重试发布</button>' +
+                  '<button class="btn btn-ghost btn-sm" data-action="copy-ledger" data-id="' + x.id + '">' + icon('copy') + '复制</button>'
                 : '<button class="btn btn-outline btn-sm" data-action="retry-content" data-id="' + x.id + '">' + icon('refresh') + '重试</button>';
             } else if (x.status === 'assisted') {
               act = '<button class="btn btn-primary btn-sm" data-action="mark-content" data-id="' + x.id + '">' + icon('check') + '标记已发布</button>';
@@ -1249,38 +1251,46 @@
   };
 
   function showPublishResult(res, entry, v) {
-    var ok = !!res.ok;
+    var loginNeeded = !!res.needsLogin || /login|passport|signin/i.test((res.verified && res.verified.url) || '');
+    var ok = !!res.ok && !loginNeeded;
     var verified = res.verified || {};
     var titleFilled = verified.okT ? '已填入' : '未确认';
     var bodyFilled = verified.okB ? '已填入' : '未确认';
-    var body = '<div class="risk-box ' + (ok ? 'risk-ok' : 'risk-danger') + '" style="margin-bottom:12px">' + icon(ok ? 'check' : 'alert') + '<div><b>' + (ok ? '已打开发布页' : '发布未完成') + '。</b>' + esc(res.message || '') + '</div></div>' +
+    var headline = loginNeeded ? '需要先登录平台' : (ok ? (res.published ? '已按图文发布' : '已打开发布页') : '发布未完成');
+    var body = '<div class="risk-box ' + (ok ? 'risk-ok' : 'risk-danger') + '" style="margin-bottom:12px">' + icon(ok ? 'check' : 'alert') + '<div><b>' + esc(headline) + '。</b>' + esc(res.message || '') + '</div></div>' +
       '<div class="kv-list">' +
         '<div><span>平台</span><strong>' + esc(res.platformName || (Seed.platforms[res.platform] || {}).name || res.platform || '') + '</strong></div>' +
         '<div><span>标题 / 正文</span><strong>' + esc(titleFilled) + ' / ' + esc(bodyFilled) + '</strong></div>' +
+        '<div><span>封面图</span><strong>' + (res.uploaded ? '已生成并上传' : (res.coverBytes ? '已生成，未上传' : '—')) + '</strong></div>' +
         '<div><span>剪贴板</span><strong>' + (res.copied ? '已复制完整文案' : '未复制') + '</strong></div>' +
         '<div><span>发件箱</span><strong class="mono" style="font-size:12px">' + esc(res.outbox || '—') + '</strong></div>' +
       '</div>' +
-      (res.needsMedia ? '<p class="help mt-2">这个平台需要视频：先在打开的上传页选择视频，再粘贴标题和正文。</p>' : (res.autoPublish && res.verified && res.verified.clicked) ? '<p class="help mt-2">已点击发布；请回平台确认是否接受，没反应就手动点。确认后回来点「标记已发布」。</p>' : '<p class="help mt-2">浏览器已经打开平台发布页；先扫码登录或补齐内容，再点平台的「发布」按钮。发布完成后回来点「标记已发布」。</p>') +
+      (res.cover ? '<div class="mt-2"><div class="help">封面图（1080×1440，随正文一起上传）</div><img src="' + esc(res.cover) + '" alt="本次发布的封面图" style="width:100%;max-width:280px;border-radius:12px;border:1px solid var(--line);margin-top:8px"></div>' : '') +
+      (loginNeeded ? '<p class="help mt-2">先点下面的「先登录平台」扫码；登录后到台账点「重试发布」。</p>' : res.published ? '<p class="help mt-2">已点击发布；请回平台确认，没问题就到台账标「已发布」。</p>' : res.needsMedia ? '<p class="help mt-2">图文发布：封面图已自动生成并上传，不需要视频；若平台还要点发布，请手动确认。</p>' : (res.autoPublish && res.verified && res.verified.clicked) ? '<p class="help mt-2">已点击发布；请回平台确认是否接受，没反应就手动点。确认后回来点「标记已发布」。</p>' : '<p class="help mt-2">浏览器已经打开平台发布页；先扫码登录或补齐内容，再点平台的「发布」按钮。发布完成后回来点「标记已发布」。</p>') +
       (res.url ? '<p class="help">发布页：<a href="' + esc(res.url) + '" target="_blank" rel="noopener">' + esc(res.url) + '</a></p>' : '');
     var footer = '<button class="btn btn-ghost" type="button" data-action="close-modal">关闭</button>' +
       '<button class="btn btn-outline" type="button" data-action="copy-content" data-platform="' + v.key + '">' + icon('copy') + '复制文案</button>';
     if (entry && entry.status === 'assisted') footer += '<button class="btn btn-primary" type="button" data-action="mark-content" data-id="' + entry.id + '">' + icon('check') + '标记已发布</button>';
-    if (!res.filled || /login|passport|signin/i.test((res.verified && res.verified.url) || '')) footer += '<button class="btn btn-outline" type="button" data-action="platform-login" data-platform="' + v.key + '">' + icon('lock') + '先登录平台</button>';
+    if (loginNeeded || !res.filled) footer += '<button class="btn btn-outline" type="button" data-action="platform-login" data-platform="' + v.key + '">' + icon('lock') + '先登录平台</button>';
     openModal({ title: '真实发布 · ' + (Seed.platforms[v.key] || {}).name, sub: esc(v.title), body: body, footer: footer });
   }
 
-  function publishViaBridge(key, v, el) {
+  function publishViaBridge(key, v, el, meta) {
+    meta = meta || {};
+    var topic = meta.topic != null ? meta.topic : (contentPack ? contentPack.topic : '');
+    var points = Array.isArray(meta.points) ? meta.points : (contentPack ? contentPack.points : []);
     el.disabled = true;
     el.innerHTML = icon('refresh') + '打开发布页…';
     CD.bridge.call('/publish', {
-      method: 'POST', timeout: 90000,
-      body: { platform: key, title: v.title, body: v.body, tags: v.tags, topic: contentPack.topic, autoPublish: CD.bridge.config().auto }
+      // 图文发布要先生成封面图并上传，比纯文字慢；服务端也会等到发布结果
+      method: 'POST', timeout: 180000,
+      body: { platform: key, title: v.title, body: v.body, tags: v.tags, topic: topic, points: points, autoPublish: CD.bridge.config().auto }
     }).then(function (res) {
-      var needsLogin = /login|passport|signin/i.test((res.verified && res.verified.url) || '');
+      var needsLogin = !!res.needsLogin || /login|passport|signin/i.test((res.verified && res.verified.url) || '');
       var saved = Store.publishContent({
-        platform: key, topic: contentPack.topic, title: v.title, dedupeKey: v.dedupeKey,
+        platform: key, topic: topic, title: v.title, dedupeKey: v.dedupeKey,
         status: res.ok && res.filled && !needsLogin ? 'assisted' : 'failed', mode: 'bridge',
-        note: needsLogin ? '需要先登录平台，登录后再点真实发布' : (res.message || ''),
+        note: needsLogin ? '未登录：先扫码登录，再点「重试发布」' : (res.message || ''),
         url: res.url || '', body: v.body, tags: v.tags
       });
       refresh();
@@ -1289,7 +1299,7 @@
     }).catch(function (err) {
       var res = err.data || { ok: false, message: err.message, platform: key, platformName: (Seed.platforms[key] || {}).name };
       var saved = Store.publishContent({
-        platform: key, topic: contentPack.topic, title: v.title, dedupeKey: v.dedupeKey,
+        platform: key, topic: topic, title: v.title, dedupeKey: v.dedupeKey,
         status: 'failed', mode: 'bridge', note: res.message || err.message,
         url: res.url || '', body: v.body, tags: v.tags
       });
@@ -1344,6 +1354,22 @@
     if (!x) return;
     refresh();
     toast('异常队列已重试成功 · ' + (Seed.platforms[x.platform] || {}).name);
+  };
+
+  /* 真实发布失败（最常见是没登录）后重发：先删掉失败记录，去掉同选题同平台的去重锁 */
+  CD.actions['republish-content'] = function (el) {
+    var id = el.getAttribute('data-id');
+    var x = Store.state.content.ledger.find(function (y) { return y.id === id; });
+    if (!x) return;
+    if (x.status !== 'failed') { toast('只有失败的记录可以重试发布', 'warn'); return; }
+    if (!x.body) { toast('这条台账没存正文，去内容包重新发布', 'err'); return; }
+    var meta = { topic: x.topic, points: (contentPack && contentPack.topic === x.topic) ? contentPack.points : [] };
+    var v = { key: x.platform, title: x.title, body: x.body, tags: x.tags || [], dedupeKey: x.dedupeKey };
+    var pname = (Seed.platforms[x.platform] || {}).name || x.platform;
+    Store.removeContent(id);
+    refresh();
+    toast('正在重新发布到 ' + pname + '…（图文会自动配封面图）');
+    publishViaBridge(x.platform, v, el, meta);
   };
 
   /* ============================================================

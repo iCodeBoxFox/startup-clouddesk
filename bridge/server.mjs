@@ -49,6 +49,9 @@ let genDay = { date: '', n: 0 };
    这里对齐 /quote 的 32000；超时同步放大，app-views.js 里 /generate 的 timeout 必须不小于它。 */
 const GENERATE_MAX_TOKENS = Number(process.env.GENERATE_MAX_TOKENS || 32000);
 const GENERATE_TIMEOUT_MS = Number(process.env.GENERATE_TIMEOUT_MS || 150000);
+/* 客户诉求抽取同理：长需求会让 deepseek-flash 思考 4000+ token，1200 的预算下 content 必为空 */
+const REQP_MAX_TOKENS = Number(process.env.REQP_MAX_TOKENS || 32000);
+const REQP_TIMEOUT_MS = Number(process.env.REQP_TIMEOUT_MS || 150000);
 const INDUSTRY = ['AI', '大模型', '算力', '云', '腾讯', '阿里', '华为', '字节', '企业服务', 'SaaS', 'Agent', '智能体', '数据中心', '芯片', '办公', '协作', '软件', '数字化', 'DeepSeek', 'WorkBuddy', '钉钉', '飞书'];
 const STRONG = ['腾讯云', '阿里云', '华为云', 'WorkBuddy', 'DeepSeek', '大模型', '智能体', 'Agent', 'SaaS', '企业服务', '算力', '数据中心', '钉钉', '飞书', '腾讯', '阿里', '字节', 'AI', '云', '芯片', '软件', '数字化'];
 
@@ -64,11 +67,12 @@ const REQUIREMENT_PROMPT = fs.readFileSync(path.join(__dirname, 'prompts', 'requ
 const QUOTE_PROMPT = fs.readFileSync(path.join(__dirname, 'prompts', 'quote.md'), 'utf8');
 
 const PLATFORMS = {
-  xhs: { name: '小红书', url: 'https://creator.xiaohongshu.com/publish/publish?source=official', needsMedia: true },
-  bilibili: { name: 'B站', url: 'https://member.bilibili.com/platform/upload/text/new-article', needsMedia: false },
-  douyin: { name: '抖音', url: 'https://creator.douyin.com/creator-micro/content/upload', needsMedia: true },
-  channels: { name: '视频号', url: 'https://channels.weixin.qq.com/platform/post/create', needsMedia: true },
-  mock: { name: '本机测试发布页', url: `http://127.0.0.1:${PORT}/mock-publish`, needsMedia: false }
+  xhs: { name: '小红书', url: 'https://creator.xiaohongshu.com/publish/publish?source=official', needsMedia: true, media: '图文' },
+  bilibili: { name: 'B站', url: 'https://member.bilibili.com/platform/upload/text/new-article', needsMedia: false, media: '专栏' },
+  douyin: { name: '抖音', url: 'https://creator.douyin.com/creator-micro/content/upload', needsMedia: true, media: '图文' },
+  channels: { name: '视频号', url: 'https://channels.weixin.qq.com/platform/post/create', needsMedia: true, media: '图文' },
+  mock: { name: '本机测试发布页', url: `http://127.0.0.1:${PORT}/mock-publish`, needsMedia: false, media: '文字' },
+  'mock-media': { name: '本机图文测试页', url: `http://127.0.0.1:${PORT}/mock-media`, needsMedia: true, media: '图文' }
 };
 
 const LIMITS = {
@@ -382,27 +386,19 @@ async function parseRequirementAI(text) {
     body: JSON.stringify({
       model: LLM.model,
       temperature: 0.1,
-      max_tokens: 1200,
+      max_tokens: REQP_MAX_TOKENS,
       messages: [
         { role: 'system', content: REQUIREMENT_PROMPT },
         { role: 'user', content: JSON.stringify({ text: input }) }
       ]
     }),
-    signal: AbortSignal.timeout(60000)
+    signal: AbortSignal.timeout(REQP_TIMEOUT_MS)
   });
   const bodyText = await res.text();
   if (!res.ok) throw new Error('LLM HTTP ' + res.status + ': ' + bodyText.slice(0, 200));
   let envelope;
   try { envelope = JSON.parse(bodyText); } catch (e) { throw new Error('模型接口返回的不是 JSON'); }
-  const content = envelope && envelope.choices && envelope.choices[0] && envelope.choices[0].message && envelope.choices[0].message.content;
-  if (!content) throw new Error('模型没有返回内容');
-  let data;
-  try {
-    const cleaned = String(content).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-    data = JSON.parse(cleaned);
-  } catch (e) {
-    throw new Error('模型输出无法 JSON.parse：' + String(content).slice(0, 200));
-  }
+  const data = modelJson(envelope, REQP_MAX_TOKENS);
   if (!data || typeof data !== 'object') throw new Error('LLM 返回为空');
   const term = ['month', 'year', 'y3', 'y5'].includes(data.term) ? data.term : 'year';
   const qtyNum = Number(data.qty);
@@ -527,6 +523,18 @@ function emptyContentError(data, maxTokens) {
   return new Error('模型没有返回内容（finish_reason=' + ((ch && ch.finish_reason) || '?') +
     '，reasoning_tokens=' + reasoning + '，max_tokens=' + maxTokens + '）');
 }
+/* 从 OpenAI 兼容响应里取 JSON 对象：空输出、截断、非 JSON 都给可定位的错误 */
+function modelJson(data, maxTokens) {
+  const choice = firstChoice(data);
+  const content = stripCodeFence(choice && choice.message && choice.message.content);
+  if (!content) throw emptyContentError(data, maxTokens);
+  try { return JSON.parse(content); } catch {
+    if (choice && choice.finish_reason === 'length') {
+      throw new Error('模型输出被截断（finish_reason=length，max_tokens=' + maxTokens + '），请重试；仍失败就调大预算');
+    }
+    throw new Error('模型输出无法 JSON.parse：' + content.slice(0, 200));
+  }
+}
 
 async function generate(input) {
   if (!LLM.configured) {
@@ -562,16 +570,7 @@ async function generate(input) {
   if (!res.ok) throw new Error('模型接口 HTTP ' + res.status + '：' + text.slice(0, 300));
   let data;
   try { data = JSON.parse(text); } catch { throw new Error('模型接口返回的不是 JSON'); }
-  const choice = firstChoice(data);
-  const content = stripCodeFence(choice && choice.message && choice.message.content);
-  if (!content) throw emptyContentError(data, GENERATE_MAX_TOKENS);
-  let raw;
-  try { raw = JSON.parse(content); } catch {
-    if (choice && choice.finish_reason === 'length') {
-      throw new Error('模型输出被截断（finish_reason=length，max_tokens=' + GENERATE_MAX_TOKENS + '），请重试；仍失败就调大 GENERATE_MAX_TOKENS');
-    }
-    throw new Error('模型输出无法 JSON.parse：' + content.slice(0, 200));
-  }
+  const raw = modelJson(data, GENERATE_MAX_TOKENS);
   const pack = normalizePack(raw);
   return { ok: true, generator: 'llm', model: LLM.model, pack, usage: data.usage || null, elapsedMs: Date.now() - started };
 }
@@ -733,6 +732,131 @@ const FILL_SCRIPT = (title, body) => `(function(){
   return { okT: okT, okB: okB, title: titleEl ? (titleEl.value || titleEl.innerText || '') : '', body: bodyEl ? (bodyEl.innerText || bodyEl.value || '') : '', url: location.href, titleTag: document.title };
 })()`;
 
+/* ---------------- 图文发布：生成封面图 → 上传 → 填标题正文 → 发布 ---------------- */
+/* 反馈 fb-8f9b46c5f597 之后手动发布失败：抖音/小红书/视频号是「先选图才出现标题正文」，
+   而且服务端 Chrome 没登录时整页是登录墙。这里把两件事分开处理：登录单独报，图文自动配图。 */
+const MEDIA_TAB_RE = /发布图文|上传图文|图文|图片|照片/;
+
+async function cdpNewTarget(url) {
+  const ver = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`, { signal: AbortSignal.timeout(3000) })).json();
+  const ws = await cdpConnect(ver.webSocketDebuggerUrl);
+  try {
+    const r = await ws.cmd('Target.createTarget', { url });
+    return r.targetId;
+  } finally { ws.close(); }
+}
+async function cdpCloseTarget(id) {
+  try { await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${id}`, { signal: AbortSignal.timeout(2000) }); } catch {}
+}
+function coverHtml(meta) {
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const title = esc(meta.title).slice(0, 60);
+  const topic = esc(meta.topic || meta.body).slice(0, 70);
+  const points = (Array.isArray(meta.points) ? meta.points : []).filter(Boolean).slice(0, 3)
+    .map((p) => '<li>' + esc(p).slice(0, 60) + '</li>').join('');
+  return '<!doctype html><html><head><meta charset="utf-8"><style>' +
+    'html,body{margin:0;width:1080px;height:1440px;overflow:hidden}' +
+    'body{font-family:"PingFang SC","WenQuanYi Micro Hei","Noto Sans CJK SC",system-ui,sans-serif;background:#0b1f33;color:#fff}' +
+    '.wrap{box-sizing:border-box;width:1080px;height:1440px;padding:96px 84px;display:flex;flex-direction:column;justify-content:space-between;' +
+    'background:radial-gradient(1200px 760px at 82% -12%,#1d4ed8 0%,#0b1f33 58%)}' +
+    '.brand{display:flex;align-items:center;gap:18px;font-size:32px;letter-spacing:1px;color:#93c5fd}' +
+    '.brand b{color:#fff;font-size:40px;letter-spacing:0}' +
+    'h1{font-size:84px;line-height:1.16;margin:72px 0 0;font-weight:800;letter-spacing:-1px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}' +
+    '.topic{margin-top:30px;font-size:36px;line-height:1.5;color:#bfdbfe;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}' +
+    'ul{margin:46px 0 0;padding:0;list-style:none}' +
+    'li{font-size:40px;line-height:1.45;margin:20px 0;padding-left:46px;position:relative;color:#e2e8f0;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}' +
+    'li:before{content:"";position:absolute;left:0;top:17px;width:20px;height:20px;border-radius:6px;background:#38bdf8}' +
+    '.foot{display:flex;justify-content:space-between;align-items:flex-end;font-size:26px;color:#94a3b8;border-top:1px solid rgba(148,163,184,.35);padding-top:26px}' +
+    '.foot b{color:#e2e8f0}' +
+    '</style></head><body><div class="wrap"><div>' +
+    '<div class="brand"><b>CloudDesk</b> 云渠道报价与续费中台</div>' +
+    '<h1>' + title + '</h1><div class="topic">' + topic + '</div><ul>' + points + '</ul></div>' +
+    '<div class="foot"><span>' + esc(meta.platformName) + ' · 图文</span><span><b>报价 · 续费 · 内容</b></span></div>' +
+    '</div></body></html>';
+}
+/* 用服务端 Chrome 把封面 HTML 渲染成 1080×1440 PNG，平台上传控件才能拿到真实图片 */
+async function renderCover(meta) {
+  await ensureChrome();
+  const id = await cdpNewTarget('about:blank');
+  try {
+    const list = await cdpTargets();
+    const t = list.find((x) => x.id === id);
+    if (!t) throw new Error('封面页打开失败');
+    const cdp = await cdpConnect(t.webSocketDebuggerUrl);
+    try {
+      await cdp.cmd('Page.enable');
+      await cdp.cmd('Emulation.setDeviceMetricsOverride', { width: 1080, height: 1440, deviceScaleFactor: 1, mobile: false });
+      const tree = await cdp.cmd('Page.getFrameTree');
+      await cdp.cmd('Page.setDocumentContent', { frameId: tree.frameTree.frame.id, html: coverHtml(meta) });
+      await new Promise((r) => setTimeout(r, 900));
+      const shot = await cdp.cmd('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      const buf = Buffer.from(shot.data, 'base64');
+      const file = path.join(OUTBOX, `${new Date().toISOString().replace(/[:.]/g, '-')}-${meta.key}-cover.png`);
+      fs.writeFileSync(file, buf);
+      return { file, base64: shot.data, bytes: buf.length };
+    } finally { cdp.close(); }
+  } finally { cdpCloseTarget(id); }
+}
+async function pageProbe(cdp) {
+  const r = await cdp.cmd('Runtime.evaluate', {
+    expression: `(function(){
+      var t=(document.body.innerText||'');
+      return {
+        url: location.href, title: document.title, text: t,
+        login: /扫码登录|验证码登录|密码登录|请先登录|登录后发布/.test(t),
+        files: document.querySelectorAll('input[type=file]').length,
+        editor: !!document.querySelector('input[placeholder*="标题"], textarea, div[contenteditable="true"]')
+      };
+    })()`, returnByValue: true
+  });
+  return (r && r.result && r.result.value) || {};
+}
+async function clickMediaTab(cdp) {
+  const r = await cdp.cmd('Runtime.evaluate', {
+    expression: `(function(){
+      var re = ${MEDIA_TAB_RE.toString()};
+      var els = [].slice.call(document.querySelectorAll('button,div[role=button],span,li,a'));
+      var hit = els.filter(function(e){ var t=(e.innerText||'').trim(); return t && t.length<=10 && re.test(t) && !e.disabled && (e.offsetWidth||e.offsetHeight); });
+      if (hit.length) { hit[0].click(); return (hit[0].innerText||'').trim(); }
+      return '';
+    })()`, returnByValue: true
+  });
+  return (r && r.result && r.result.value) || '';
+}
+async function findFileNodeId(cdp) {
+  try { await cdp.cmd('DOM.enable'); } catch (e) {}
+  const doc = await cdp.cmd('DOM.getDocument', { depth: -1, pierce: true });
+  const q = await cdp.cmd('DOM.querySelector', { nodeId: doc.root.nodeId, selector: 'input[type=file]' });
+  return (q && q.nodeId) || 0;
+}
+async function uploadCover(cdp, file) {
+  let nodeId = await findFileNodeId(cdp);
+  if (!nodeId) {
+    await clickMediaTab(cdp);
+    await new Promise((r) => setTimeout(r, 1500));
+    nodeId = await findFileNodeId(cdp);
+  }
+  if (!nodeId) return false;
+  await cdp.cmd('DOM.setFileInputFiles', { files: [file], nodeId });
+  return true;
+}
+async function waitEditor(cdp, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const p = await pageProbe(cdp);
+    if (p.editor) return true;
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  return false;
+}
+async function clickPublishButton(cdp) {
+  const click = await cdp.cmd('Runtime.evaluate', {
+    expression: `(function(){var bs=[].slice.call(document.querySelectorAll('button,div[role=button],span'));var hit=bs.filter(function(b){return /^(发布|立即发布|提交|发表)$/.test((b.innerText||'').trim()) && !b.disabled && (b.offsetWidth||b.offsetHeight);});if(hit.length){hit[hit.length-1].click();return true;}return false;})()`,
+    returnByValue: true
+  });
+  return !!(click && click.result && click.result.value);
+}
+
 async function publish(input) {
   const key = String(input.platform || '');
   const p = PLATFORMS[key];
@@ -756,7 +880,8 @@ async function publish(input) {
     }
   } catch { copied = false; }
 
-  let filled = false, verified = null, error = '';
+  let filled = false, verified = null, error = '', cover = null, uploaded = false;
+  let published = false, needsLogin = false, loginProbe = null;
   try {
     await ensureChrome();
     const targets = await cdpTargets();
@@ -769,44 +894,74 @@ async function publish(input) {
       await cdp.cmd('Page.navigate', { url: p.url });
       await cdp.waitLoad(15000);
       try { await cdp.cmd('Page.stopLoading'); } catch (e) {}
-      await new Promise((r) => setTimeout(r, key === 'mock' ? 300 : 3000));
+      await new Promise((r) => setTimeout(r, /^mock/.test(key) ? 500 : 3000));
+      loginProbe = await pageProbe(cdp);
+      needsLogin = !!(loginProbe.login && !loginProbe.files && !loginProbe.editor);
+      /* 图文平台：先配一张封面图并上传，标题正文的输入框才会出现（不再要求视频） */
+      if (p.needsMedia && !needsLogin) {
+        cover = await renderCover({
+          key, title, body, topic: String(input.topic || ''),
+          points: Array.isArray(input.points) ? input.points : [], platformName: p.name
+        });
+        uploaded = await uploadCover(cdp, cover.file);
+        if (uploaded) await waitEditor(cdp, 20000);
+      }
       const res = await cdp.cmd('Runtime.evaluate', { expression: FILL_SCRIPT(title, body), returnByValue: true, awaitPromise: true });
       const v = res && res.result && res.result.value;
       if (v && v.okT && v.okB) filled = true;
       verified = v || null;
-      if (auto && filled && !p.needsMedia) {
-        const click = await cdp.cmd('Runtime.evaluate', {
-          expression: `(function(){var bs=[].slice.call(document.querySelectorAll('button,div[role=button],span'));var hit=bs.filter(function(b){return /^(发布|立即发布|提交|发表)$/.test((b.innerText||'').trim()) && !b.disabled && (b.offsetWidth||b.offsetHeight);});if(hit.length){hit[hit.length-1].click();return true;}return false;})()`,
-          returnByValue: true
-        });
-        verified = Object.assign({}, verified, { clicked: !!(click && click.result && click.result.value) });
+      if (auto && filled && (!p.needsMedia || uploaded)) {
+        const clicked = await clickPublishButton(cdp);
+        verified = Object.assign({}, verified, { clicked });
+        if (clicked) {
+          await new Promise((r) => setTimeout(r, 2500));
+          const after = await pageProbe(cdp);
+          published = after.url !== p.url || /发布成功|提交成功|审核中|已发布|发表成功/.test(after.text || '');
+          verified = Object.assign({}, verified, { afterUrl: after.url });
+        }
       }
     } finally { cdp.close(); }
   } catch (e) {
     error = e && e.message ? e.message : String(e);
   }
+  const message = error
+    ? '已复制文案并保存到发件箱，但浏览器操作失败：' + error
+    : needsLogin
+      ? p.name + '未登录：先点「先登录平台」扫码登录，登录后再发布（' + (p.media || '图文') + '，不需要视频）'
+      : p.needsMedia && !uploaded
+        ? '已生成封面图，但' + p.name + '页面没找到上传控件；页面可能改版，请手动选图后粘贴文案'
+        : p.needsMedia && !filled
+          ? '已上传封面图，但没找到标题/正文字段；请手动粘贴文案后发布'
+          : published
+            ? '已上传封面图、填入标题与正文并点击发布；请回平台确认后到台账标「已发布」'
+            : auto && verified && verified.clicked
+              ? '已填入标题与正文并点击发布；请回平台确认是否接受'
+              : p.needsMedia
+                ? '已上传封面图并填入标题与正文；请在平台点发布确认（图文，不需要视频）'
+                : filled
+                  ? '已打开' + p.name + '发布页并填入标题与正文；请在平台确认后点发布'
+                  : '已打开' + p.name + '发布页并复制文案；页面结构可能变化，请手动粘贴后发布';
   return {
     ok: !error,
     mode: 'browser-assist',
     platform: key,
     platformName: p.name,
     needsMedia: !!p.needsMedia,
+    media: p.media || '',
     filled,
     copied,
+    uploaded,
+    published,
+    needsLogin,
+    cover: cover ? 'data:image/png;base64,' + cover.base64 : '',
+    coverFile: cover ? cover.file : '',
+    coverBytes: cover ? cover.bytes : 0,
     autoPublish: auto,
     outbox,
     url: p.url,
     verified,
     error,
-    message: error
-      ? '已复制文案并保存到发件箱，但浏览器填充失败：' + error
-      : p.needsMedia
-        ? '已打开' + p.name + '上传页并复制文案；请先选择视频或图片，再粘贴标题与正文。'
-        : auto && verified && verified.clicked
-          ? '已填入标题与正文并点击发布；请回到浏览器确认平台是否接受。'
-          : filled
-            ? '已打开' + p.name + '发布页并填入标题与正文；请在浏览器里确认后点发布。'
-            : '已打开' + p.name + '发布页并复制文案；页面结构可能变化，请手动粘贴后发布。'
+    message
   };
 }
 
@@ -829,6 +984,26 @@ const server = http.createServer(async (req, res) => {
         auth: { tokenRequired: !!BRIDGE_TOKEN },
         kb: (() => { const kb = quoteKb(); return { capturedAt: kb.capturedAt, serviceSkus: (kb.services.items || []).length, cvm: !!(kb.cvm && kb.cvm.regions), issues: kb.issues }; })()
       });
+      return;
+    }
+    if (route === '/mock-media') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(`<!doctype html><html><head><meta charset="utf-8"><title>CloudDesk 图文发布测试页</title><style>body{font-family:system-ui;margin:40px;max-width:720px}input,div[contenteditable]{display:block;width:100%;padding:10px;border:1px solid #ccc;border-radius:6px;margin:8px 0 18px;box-sizing:border-box}div[contenteditable]{min-height:160px}button{margin-right:8px}#picked{color:#555;margin:10px 0}</style></head><body><h1>测试图文发布页</h1><p>模拟「先选图才出现标题正文」的平台页，不会发布到任何平台。</p><div><button id="tab-video" type="button">发布视频</button><button id="tab-image" type="button">发布图文</button></div><div id="picked"></div><div id="editor" hidden><label>标题</label><input id="title" placeholder="填写标题"><label>正文</label><div id="body" contenteditable="true"></div><button id="publish" type="button">发布</button></div><pre id="out"></pre><script>
+document.getElementById('tab-image').addEventListener('click', function(){
+  if (document.getElementById('file')) return;
+  var f=document.createElement('input'); f.type='file'; f.id='file'; f.accept='image/*'; f.style.display='none';
+  document.getElementById('picked').appendChild(f);
+  f.addEventListener('change', function(){
+    document.getElementById('editor').hidden=false;
+    document.getElementById('picked').textContent='已选择：'+((f.files&&f.files[0]&&f.files[0].name)||'图片');
+  });
+});
+document.getElementById('publish').addEventListener('click', function(){
+  var t=document.getElementById('title').value, b=document.getElementById('body').innerText;
+  document.getElementById('out').textContent='PUBLISHED title='+t+' body='+b.slice(0,60);
+  var ok=document.createElement('div'); ok.id='ok'; ok.textContent='发布成功'; document.body.appendChild(ok);
+});
+</script></body></html>`);
       return;
     }
     if (route === '/mock-publish') {

@@ -855,10 +855,11 @@
       var r = res || {};
       var name = (root.CloudDeskSeed.platforms[platform] || {}).name || platform;
       var verified = r.verified || {};
-      var needsLogin = /login|passport|signin/i.test(String(verified.url || ''));
+      var needsLogin = !!r.needsLogin || /login|passport|signin/i.test(String(verified.url || ''));
       if (needsLogin) return { status: 'failed', note: '发布页跳到了登录：先在服务端 Chrome 登录 ' + name + '，再点「重试发布」' };
       if (!r.ok || !r.filled) return { status: 'failed', note: r.message || (name + ' 发布页没有填入成功') };
-      if (r.needsMedia) return { status: 'assisted', note: '已打开发布页并填入标题/正文；' + name + '要求先选视频或图片，补齐后在平台点发布' };
+      if (r.published) return { status: 'published', note: '图文自动发布：已上传封面图、填入文案并点击发布，请回平台确认' };
+      if (r.needsMedia) return { status: 'assisted', note: '已生成封面图并上传、填入标题/正文（图文，不需要视频）；请在平台点发布确认' };
       if (verified.clicked) return { status: 'published', note: '自动发布：已填入并点击发布，请回平台确认' };
       return { status: 'assisted', note: '已填入标题与正文；平台未确认自动点击，请在打开的页面点发布' };
     },

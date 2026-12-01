@@ -801,7 +801,8 @@
         return p;
       }
       if (!CD.bridge || !CD.bridge.ai()) return local(null);
-      return CD.bridge.call('/parse-requirement', { method: 'POST', timeout: 50000, body: { text: text.slice(0, 20000) } })
+      // 需求抽取走推理型模型时服务端预算 150s，前端必须等得比它久，否则会被 50s 截断后静默回退本地规则
+      return CD.bridge.call('/parse-requirement', { method: 'POST', timeout: 160000, body: { text: text.slice(0, 20000) } })
         .then(function (res) {
           var ai = res && res.result;
           if (!ai || ai.error) return local(null);
