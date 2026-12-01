@@ -813,21 +813,35 @@
   });
 
 
-  /* ---------- AI 报价：先拆需求，再按知识库定价 ---------- */
+  /* ---------- AI 报价：上传需求单 → 拆解 → 知识库定价 → 客户版报价单 ---------- */
   function aiState() {
-    if (!CD.ui.ai) CD.ui.ai = { text: '', customer: '', target: 30, min: 10, purchase: 85, result: null, error: '', hint: '', busy: false };
+    if (!CD.ui.ai) CD.ui.ai = { text: '', fileName: '', customer: '', target: 30, min: 10, purchase: 85, result: null, error: '', hint: '', busy: false, needCustomer: false };
     return CD.ui.ai;
   }
 
+  function aiMarginField(id, label, val, min, max, step, help) {
+    return '<div class="field"><label for="' + id + '">' + label + '</label><div class="input-affix"><input class="input num" id="' + id + '" type="number" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '"><span class="affix">%</span></div>' + (help ? '<span class="help">' + help + '</span>' : '') + '</div>';
+  }
+
+  /* 模型有时把原文条件同时写进 spec 和 note，重复的不再显示一遍 */
+  function aiSpecNote(it) {
+    var spec = String(it.spec || '').trim();
+    var note = String(it.note || '').trim();
+    if (!spec) return esc(note);
+    if (!note || note === spec || spec.indexOf(note) >= 0 || note.indexOf(spec) >= 0) return esc(spec);
+    return esc(spec) + '<br><span class="muted">' + esc(note) + '</span>';
+  }
+
   function aiResultHTML(st) {
-    var r = st.result;
     if (st.error) {
-      return '<div class="risk-box risk-danger mt-3">' + icon('alert') + '<div><b>报价没跑通。</b>' + esc(st.error) + (st.hint ? '<br><span class="tiny muted">' + esc(st.hint) + '</span>' : '') + '</div></div>';
+      return '<div class="card"><div class="card-body"><div class="risk-box risk-danger">' + icon('alert') + '<div><b>报价没跑通。</b>' + esc(st.error) + (st.hint ? '<br><span class="tiny muted">' + esc(st.hint) + '</span>' : '') + '</div></div><div class="row mt-3"><button class="btn btn-outline" type="button" data-action="ai-run">' + icon('refresh') + '重新解析</button></div></div></div>';
     }
-    if (!r) {
-      return '<p class="help mt-2">填好诉求后点「拆解需求并报价」：大模型先把客户需求拆成完整清单，再逐行匹配报价知识库；知识库没有官方价的物料标待核价，不猜价格。</p>';
+    if (st.busy) {
+      return '<div class="card"><div class="card-body"><div class="callout">' + icon('spark') + '<div><b>AI 正在拆解需求并匹配知识库…</b><br><span class="tiny muted">通常 40–60 秒：先拆需求行，再逐行核价，最后算整体收费。</span></div></div></div></div>';
     }
-    var req = r.requirement || {}, items = req.items || [], lines = r.lines || [], unpriced = r.unpriced || [], pricing = r.pricing || {};
+    var r = st.result;
+    if (!r) return '';
+    var req = r.requirement || {}, items = req.items || [], lines = r.lines || [], unpriced = r.unpriced || [], pricing = r.pricing || {}, totals = r.totals || {};
     var byId = {};
     lines.forEach(function (l) { byId[l.itemId] = { line: l, ok: true }; });
     unpriced.forEach(function (u) { byId[u.itemId] = { line: u, ok: false }; });
@@ -838,80 +852,80 @@
         ? '<span class="status st-ok">已核价</span>'
         : '<span class="status st-warn">待核价</span><br><span class="tiny muted">' + esc(l.reason || '知识库没有对应物料') + '</span>';
       return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(it.name) + '</b></td>' +
-        '<td class="tiny">' + esc(it.spec || '') + (it.note ? '<br><span class="muted">' + esc(it.note) + '</span>' : '') + '</td>' +
+        '<td class="tiny">' + aiSpecNote(it) + '</td>' +
         '<td class="num">' + (it.quantity == null ? '—' : it.quantity) + '</td><td>' + esc(it.unit || '') + '</td>' +
         '<td class="num">' + (hit.ok ? fmtMoney(l.listAmount) : '—') + '</td><td>' + cell + '</td></tr>';
     }).join('');
-    var totals = r.totals || {};
     var warnings = pricing.warnings || [];
     var questions = req.questions || [];
-    var sum = '<div class="kv-list mt-3">' +
-      '<div><span>需求拆解</span><strong>' + items.length + ' 行 · 已核价 ' + lines.length + ' 行' + (unpriced.length ? ' · 待核价 ' + unpriced.length + ' 行' : '') + '</strong></div>' +
-      '<div><span>已核价合计（含税 / 年）</span><strong>' + fmtMoney(totals.listAmount) + '</strong></div>' +
-      '<div><span>标价净利率</span><strong>' + fmtPct(pricing.marginAtList, 1) + '（目标 ' + fmtPct(pricing.targetMargin, 0) + ' / 底线 ' + fmtPct(pricing.minMargin, 0) + '）</strong></div>' +
-      (pricing.targetPrice != null ? '<div><span>目标净利率对应成交价</span><strong>' + fmtMoney(pricing.targetPrice) + '</strong></div>' : '') +
-      (pricing.floorPrice != null ? '<div><span>底线净利率对应成交价</span><strong>' + fmtMoney(pricing.floorPrice) + '</strong></div>' : '') +
-      '</div>';
-    return '<div class="card mt-4"><div class="card-head"><div><h3>需求拆解与逐行报价</h3><div class="sub">' + esc(r.model || '') + ' · ' + esc(String(r.elapsedMs || 0)) + 'ms · 知识库快照 ' + esc((r.kb && r.kb.capturedAt) || '') + '</div></div></div><div class="card-body">' +
-      '<div class="table-wrap"><table class="data-table"><thead><tr><th>#</th><th>项目</th><th>规格 / 原文条件</th><th class="num">数量</th><th>单位</th><th class="num">年金额</th><th>状态</th></tr></thead><tbody>' + (rows || '<tr><td colspan="7" class="muted">模型没有拆出需求行</td></tr>') + '</tbody></table></div>' +
-      sum +
-      (warnings.length ? '<div class="risk-box risk-warn mt-3">' + icon('alert') + '<div>' + warnings.map(esc).join('<br>') + '</div></div>' : '') +
-      (questions.length ? '<details class="mt-3"><summary style="cursor:pointer;font-size:13px;color:var(--muted)">要先问客户的 ' + questions.length + ' 个问题</summary><ul class="mt-2" style="margin:8px 0 0;padding-left:20px;font-size:13px">' + questions.map(function (q) { return '<li>' + esc(q) + '</li>'; }).join('') + '</ul></details>' : '') +
-      (req.assumptions && req.assumptions.length ? '<p class="help mt-2">假设：' + req.assumptions.map(esc).join('；') + '</p>' : '') +
+    var listTotal = totals.listAmount || 0;
+    var head = '<div class="ai-summary">' +
+      '<div class="ai-total"><span>整体收费（含税 / 年）</span><strong>' + fmtMoney(listTotal) + '</strong>' +
+        '<em>' + (req.region || '北京') + ' · ' + (req.term === 'month' ? '包月' : '包年') + ' · 已核价 ' + lines.length + ' 项' + (unpriced.length ? ' · 待核价 ' + unpriced.length + ' 项' : '') + '</em></div>' +
+      '<div class="ai-meter">' +
+        '<div><span>标准价净利率</span><b>' + fmtPct(pricing.marginAtList, 1) + '</b></div>' +
+        '<div><span>底线价（' + fmtPct(pricing.minMargin, 0) + '）</span><b>' + (pricing.floorPrice != null ? fmtMoney(pricing.floorPrice) : '—') + '</b></div>' +
+        '<div><span>目标价（' + fmtPct(pricing.targetMargin, 0) + '）</span><b>' + (pricing.targetPrice != null ? fmtMoney(pricing.targetPrice) : '—') + '</b></div>' +
+      '</div>' +
+    '</div>';
+    return '<div class="card">' +
+      '<div class="card-head"><div><h3>报价结果</h3><div class="sub">' + esc(r.model || '') + ' · ' + esc(String(r.elapsedMs || 0)) + 'ms · 知识库快照 ' + esc((r.kb && r.kb.capturedAt) || '') + '</div></div>' +
+        '<div class="row wrap"><button class="btn btn-outline btn-sm" type="button" data-action="ai-run">' + icon('refresh') + '重新解析</button><button class="btn btn-primary btn-sm" type="button" data-action="ai-apply">' + icon('file') + '生成客户版报价单</button></div></div>' +
+      '<div class="card-body">' + head +
+        '<div class="table-wrap mt-3"><table class="data-table"><thead><tr><th>#</th><th>项目</th><th>规格 / 原文条件</th><th class="num">数量</th><th>单位</th><th class="num">年金额</th><th>状态</th></tr></thead><tbody>' + (rows || '<tr><td colspan="7" class="muted">模型没有拆出需求行</td></tr>') + '</tbody></table></div>' +
+        (warnings.length ? '<div class="risk-box risk-warn mt-3">' + icon('alert') + '<div>' + warnings.map(esc).join('<br>') + '</div></div>' : '') +
+        (questions.length ? '<details class="mt-3"><summary style="cursor:pointer;font-size:13px;color:var(--muted)">要先问客户的 ' + questions.length + ' 个问题</summary><ul class="mt-2" style="margin:8px 0 0;padding-left:20px;font-size:13px">' + questions.map(function (q) { return '<li>' + esc(q) + '</li>'; }).join('') + '</ul></details>' : '') +
+        (req.assumptions && req.assumptions.length ? '<p class="help mt-2">假设：' + req.assumptions.map(esc).join('；') + '</p>' : '') +
       '</div></div>';
   }
 
-  function openAIQuote() {
+  function aiHandleFile(file) {
+    if (!file) return;
     var st = aiState();
-    var online = !!(CD.bridge && CD.bridge.online());
-    var aiOk = !!(CD.bridge && CD.bridge.ai());
-    var money = function (id, label, val, min, max, step, help) {
-      return '<div class="field"><label for="' + id + '">' + label + '</label><div class="input-affix"><input class="input num" id="' + id + '" type="number" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '"><span class="affix">%</span></div>' + (help ? '<span class="help">' + help + '</span>' : '') + '</div>';
-    };
-    openModal({
-      title: 'AI 报价：先拆需求，再按知识库定价',
-      sub: '大模型只做需求拆解和物料映射；价格全部来自报价知识库，没有官方价的物料标待核价',
-      size: 'wide',
-      body: '<div class="form-grid">' +
-        '<div class="field span-2"><label for="aiText">客户诉求 / 询价单原文</label><textarea class="textarea" id="aiText" rows="7" placeholder="把客户的询价单贴进来，或上传 .xlsx / .docx；大模型会先拆成完整需求清单。">' + esc(st.text) + '</textarea></div>' +
-        '<div class="field span-2"><label>上传文件</label><input class="input" type="file" id="aiFile" accept=".txt,.md,.csv,.docx,.xlsx,.xls"><span class="help">xlsx / docx 在浏览器本地解析，不上传</span></div>' +
-        '<div class="field"><label for="aiCustomer">客户名称</label><input class="input" id="aiCustomer" value="' + esc(st.customer) + '" placeholder="识别到会自动带出"></div>' +
-        money('aiTarget', '目标净利率', st.target, 0, 90, 1, '按净收入 ÷ 含税成交价反推成交价') +
-        money('aiMin', '最低净利率（底线）', st.min, 0, 90, 1, '低于它要 G1 审批') +
-        money('aiPurchase', '渠道进货折扣', st.purchase, 10, 150, 0.5, '按官方价折算厂商成本') +
-        '</div>' +
-        (!online || !aiOk ? '<div class="callout mt-3">' + icon('alert') + '<div>' + (online ? '能力服务在线，但没有配置大模型（LLM_BASE_URL / LLM_API_KEY）。' : '能力服务未连接：先在「规则与设置」里连上能力服务。') + '<br><span class="tiny muted">AI 报价需要能力服务；连不上时仍可用「上传客户诉求」走本地规则。</span></div></div>' : '') +
-        '<div id="aiResult">' + aiResultHTML(st) + '</div>',
-      footer: '<button class="btn btn-ghost" type="button" data-action="close-modal">取消</button>' +
-        '<button class="btn btn-outline" type="button" data-action="ai-run"' + (st.busy ? ' disabled' : '') + '>' + icon('spark') + (st.busy ? '拆解需求中…' : '拆解需求并报价') + '</button>' +
-        '<button class="btn btn-primary" type="button" data-action="ai-apply"' + (st.result ? '' : ' disabled') + '>生成客户版报价单</button>'
+    st.error = ''; st.hint = '';
+    readReqFile(file).then(function (text) {
+      st.text = text;
+      st.fileName = file.name;
+      st.result = null;
+      refresh();
+      var btn = document.querySelector('[data-action="ai-run"]');
+      if (btn) CD.actions['ai-run'](btn);
+    }).catch(function (err) {
+      st.error = err.message || '文件读取失败';
+      st.hint = '支持 .xlsx / .docx / .txt / .csv / .md；老版 .xls 请另存为 .xlsx。';
+      refresh();
     });
   }
-
-  CD.actions['open-ai-quote'] = openAIQuote;
 
   CD.actions['ai-run'] = function (el) {
     var st = aiState();
     var box = document.getElementById('aiText');
     var text = box ? box.value : st.text;
-    if (!text.trim()) { toast('请先粘贴或上传客户诉求', 'err'); if (box) box.focus(); return; }
+    if (!text.trim()) { toast('请先上传或粘贴客户需求单', 'err'); if (box) box.focus(); return; }
     if (!(CD.bridge && CD.bridge.online())) { toast('能力服务未连接：AI 报价需要能力服务和大模型', 'err'); return; }
     st.text = text; st.error = ''; st.hint = ''; st.busy = true;
-    var old = el.innerHTML; el.disabled = true; el.innerHTML = icon('spark') + '拆解需求中…';
+    var view = document.getElementById('aiResult');
+    if (view) view.innerHTML = aiResultHTML(st);
     CD.bridge.call('/quote', { method: 'POST', timeout: 120000, body: { text: text, targetMargin: st.target / 100, minMargin: st.min / 100, purchaseRatio: st.purchase / 100 } })
       .then(function (res) {
         st.busy = false;
         st.result = res;
         if (res.requirement && res.requirement.customer) st.customer = res.requirement.customer;
-        openAIQuote();
+        refresh();
         toast('已拆 ' + (((res.requirement || {}).items) || []).length + ' 行需求，核价 ' + ((res.lines || []).length) + ' 行');
       })
       .catch(function (err) {
         st.busy = false; st.result = null;
         st.error = (err && err.message) || '请求失败';
-        st.hint = err && err.status === 503 ? '能力服务没有配置大模型（LLM_BASE_URL / LLM_API_KEY）。' : '可以先关掉，用「上传客户诉求」走本地规则报价。';
-        openAIQuote();
+        st.hint = err && err.status === 503 ? '能力服务没有配置大模型（LLM_BASE_URL / LLM_API_KEY）。' : '可以再试一次；或先在「规则与设置」里确认能力服务已连接。';
+        refresh();
       });
+  };
+
+  CD.actions['ai-clear'] = function () {
+    var st = aiState();
+    st.text = ''; st.fileName = ''; st.result = null; st.error = ''; st.hint = ''; st.busy = false;
+    refresh();
   };
 
   CD.actions['ai-apply'] = function () {
@@ -919,7 +933,12 @@
     var r = st.result;
     if (!r) { toast('先跑一次 AI 报价', 'err'); return; }
     var customer = String(st.customer || (r.requirement && r.requirement.customer) || '').trim();
-    if (!customer) { toast('请填写客户名称', 'err'); var el = document.getElementById('aiCustomer'); if (el) el.focus(); return; }
+    if (!customer) {
+      st.needCustomer = true; refresh();
+      var el = document.getElementById('aiCustomer');
+      if (el) { el.focus(); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      toast('请填写客户名称', 'err'); return;
+    }
     var lines = (r.lines || []).map(function (l) { return l; });
     if (!lines.length) { toast('没有已核价的行，先补知识库或确认需求', 'err'); return; }
     var unpriced = (r.unpriced || []).map(function (u) { return { name: u.name, spec: u.spec, qty: u.qty, unit: u.unit, reason: u.reason }; });
@@ -934,13 +953,11 @@
       lines: lines,
       unpriced: unpriced,
       tiers: (r.pricing && r.pricing.tiers) || [],
-      // 引擎用 targetMargin 反推底价（低于底价才进 G1）；这里用「底线净利率」过闸，目标净利率只做商业目标
       targetMargin: (r.pricing && r.pricing.minMargin) != null ? r.pricing.minMargin : st.min / 100,
       minMargin: (r.pricing && r.pricing.minMargin) != null ? r.pricing.minMargin : st.min / 100,
       note: 'AI 拆解 ' + ((req.items || []).length) + ' 行需求；目标净利率 ' + Math.round(((r.pricing && r.pricing.targetMargin) || st.target / 100) * 100) + '%、底线 ' + Math.round(((r.pricing && r.pricing.minMargin) || st.min / 100) * 100) + '%；知识库快照 ' + ((r.kb && r.kb.capturedAt) || '') + '；渠道进货 ' + Math.round(((r.pricing && r.pricing.purchaseRatio) || st.purchase / 100) * 100) + '%',
       source: 'ai'
     });
-    closeModal();
     openQuoteModal(q.id, true);
     toast('已生成客户版报价单 ' + q.no);
   };
@@ -950,7 +967,7 @@
     if (!t || !t.id) return;
     var st = aiState();
     if (t.id === 'aiText') st.text = t.value;
-    else if (t.id === 'aiCustomer') st.customer = t.value;
+    else if (t.id === 'aiCustomer') { st.customer = t.value; if (st.needCustomer && t.value.trim()) { st.needCustomer = false; var hint = t.parentNode && t.parentNode.querySelector('.help'); if (hint && /客户版报价单/.test(hint.textContent)) hint.remove(); } }
     else if (t.id === 'aiTarget') st.target = clamp(num(t.value), 0, 90);
     else if (t.id === 'aiMin') st.min = clamp(num(t.value), 0, 90);
     else if (t.id === 'aiPurchase') st.purchase = clamp(num(t.value), 10, 150);
@@ -958,15 +975,28 @@
 
   document.addEventListener('change', function (e) {
     if (!e.target || e.target.id !== 'aiFile') return;
-    var file = e.target.files && e.target.files[0];
-    if (!file) return;
-    readReqFile(file).then(function (text) {
-      var st = aiState();
-      st.text = text;
-      var box = document.getElementById('aiText');
-      if (box) box.value = text;
-      toast('已读取 ' + file.name + '，共 ' + text.length + ' 字，点「拆解需求并报价」');
-    }).catch(function (err) { toast(err.message || '文件读取失败', 'err'); });
+    aiHandleFile(e.target.files && e.target.files[0]);
+  });
+
+  document.addEventListener('click', function (e) {
+    var drop = e.target && e.target.closest && e.target.closest('.ai-drop');
+    if (drop) { var input = document.getElementById('aiFile'); if (input) input.click(); }
+  });
+
+  document.addEventListener('dragover', function (e) {
+    var drop = e.target && e.target.closest && e.target.closest('.ai-drop');
+    if (!drop) return;
+    e.preventDefault(); drop.classList.add('is-over');
+  });
+  document.addEventListener('dragleave', function (e) {
+    var drop = e.target && e.target.closest && e.target.closest('.ai-drop');
+    if (drop) drop.classList.remove('is-over');
+  });
+  document.addEventListener('drop', function (e) {
+    var drop = e.target && e.target.closest && e.target.closest('.ai-drop');
+    if (!drop) return;
+    e.preventDefault(); drop.classList.remove('is-over');
+    aiHandleFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
   });
 
   function quoteResultHTML(d) {
@@ -1034,47 +1064,36 @@
   }
 
   function renderQuote() {
-    var d = getDraft();
+    var st = aiState();
     var s = Store.state.settings;
-    var customers = Store.state.customers;
-    return '<div class="quote-layout">' +
-      '<div class="card form-card">' +
-        '<div class="card-head"><div><h3>报价参数</h3><div class="sub">改一个数，右边底价和净收入立刻重算</div></div><span class="tag tag-strong">' + esc(s.company) + '</span></div>' +
-        '<div class="form-section">' +
-          '<div class="section-title"><span class="idx">1</span>客户与标的<span class="hint">客户版只显示这一层</span></div>' +
-          '<div class="form-grid">' +
-            '<div class="field span-2"><label for="fCustomer">客户名称<span class="req">*</span></label><input class="input" id="fCustomer" list="customerList" value="' + esc(d.customerName) + '" data-q="customerName" autocomplete="off"><datalist id="customerList">' + customers.map(function (c) { return '<option value="' + esc(c.name) + '">'; }).join('') + '</datalist></div>' +
-            '<div class="field"><label for="fProduct">产品 / 资源包<span class="req">*</span></label><input class="input" id="fProduct" value="' + esc(d.product) + '" data-q="product"></div>' +
-            '<div class="field"><label for="fSeats">坐席 / 数量</label><input class="input num" id="fSeats" type="number" min="0" step="1" value="' + (d.seats || 0) + '" data-q="seats"></div>' +
+    var info = CD.bridge && CD.bridge.info;
+    var kbInfo = info && info.kb;
+    var ready = !!(CD.bridge && CD.bridge.online() && CD.bridge.ai());
+    return '<div class="ai-quote-page">' +
+      '<section class="card ai-hero">' +
+        '<div class="card-head"><div><h3>上传客户需求单，AI 拆解后报价</h3><div class="sub">先拆完整需求清单，再按报价知识库逐行计价；知识库没有官方价的物料标待核价，不猜价格</div></div><span class="tag tag-strong">' + esc(s.company) + '</span></div>' +
+        '<div class="card-body">' +
+          '<div class="ai-drop" id="aiDrop" role="button" tabindex="0" aria-label="上传客户需求单">' +
+            icon('file') +
+            '<div class="big">点击或拖入客户询价单</div>' +
+            '<div class="tiny muted">支持 .xlsx / .docx / .txt / .csv / .md · 文件只在本机解析，不上传</div>' +
+            (st.fileName ? '<div class="tag tag-strong mt-2">已读取：' + esc(st.fileName) + '</div>' : '') +
           '</div>' +
-          '<div class="row wrap mt-3"><button class="btn btn-outline btn-sm" type="button" data-action="open-cvm-picker">' + icon('calc') + '从腾讯云机型价选</button><button class="btn btn-outline btn-sm" type="button" data-action="open-req-import">' + icon('file') + '上传客户诉求</button><button class="btn btn-primary btn-sm" type="button" data-action="open-ai-quote">' + icon('spark') + 'AI 报价</button><span class="help">AI 报价会先拆出完整需求，再按知识库逐行计价</span></div>' +
-          (d.kbRef ? '<div class="callout kb-ref mt-3">' + icon('file') + '<div><b>官方价已带入</b> · ' + esc(d.kbRef.spec) + ' · ' + esc(d.kbRef.cpu) + ' · ' + esc(d.kbRef.region) + ' / ' + esc(d.kbRef.term) + ' ' + fmtMoney(d.kbRef.unit, 2) + ' × ' + d.kbRef.qty + ' ' + (d.kbRef.unitLabel || '台') + ' · 渠道进货 ' + fmtPct(d.kbRef.purchase, 0) + '<br><span class="tiny muted">快照 ' + esc(d.kbRef.capturedAt) + '；不同机型 / 地域价格不同，可在本单改成交折扣。</span></div></div>' : '') +
-          (d.reqRef ? '<div class="callout kb-ref mt-3">' + icon('spark') + '<div><b>已按客户诉求生成参数</b> · ' + esc(d.reqRef.summary) + '<br><span class="tiny muted">识别方式：' + esc(d.reqRef.source || '本地规则') + '；请核对客户、机型、数量和预算，成交折扣可直接改，确认后生成报价单。</span></div></div>' : '') +
-        '</div>' +
-        '<div class="form-section">' +
-          '<div class="section-title"><span class="idx">2</span>价格与成本<span class="hint">都用含税金额</span></div>' +
-          '<div class="form-grid">' +
-            '<div class="field"><label for="fList">标价（含税）<span class="req">*</span></label><div class="input-affix"><input class="input num" id="fList" type="number" min="0" step="100" value="' + d.listAmount + '" data-q="listAmount"><span class="affix">元</span></div></div>' +
-            '<div class="field"><label for="fCost">厂商成本（含税）<span class="req">*</span></label><div class="input-affix"><input class="input num" id="fCost" type="number" min="0" step="100" value="' + d.unitCost + '" data-q="unitCost"><span class="affix">元</span></div><span class="help">不确定成本？<a href="#/kb">按机型 / 核数查官方价</a></span></div>' +
-            '<div class="field span-2"><label for="fDiscount">成交折扣</label><div class="range-row"><input id="fDiscount" type="range" min="40" max="110" step="0.5" value="' + Math.round(d.discount * 1000) / 10 + '" data-q="discountPct"><div class="input-affix" style="width:104px"><input class="input num" type="number" min="40" max="110" step="0.5" value="' + Math.round(d.discount * 1000) / 10 + '" data-q="discountPct"><span class="affix">%</span></div></div><span class="help">折扣 = 成交价 ÷ 标价。低于底价会进 G1 审批。</span></div>' +
-            '<div class="field"><label for="fDelivery">交付成本</label><div class="input-affix"><input class="input num" id="fDelivery" type="number" min="0" step="100" value="' + d.deliveryCost + '" data-q="deliveryCost"><span class="affix">元</span></div><span class="help">实施、迁移、驻场等人力</span></div>' +
-            '<div class="field"><label for="fTarget">目标净利率</label><div class="input-affix"><input class="input num" id="fTarget" type="number" min="0" max="90" step="1" value="' + Math.round(d.targetMargin * 1000) / 10 + '" data-q="targetMarginPct"><span class="affix">%</span></div><span class="help">底价按它反推，公司红线 ' + fmtPct(s.minMargin, 0) + '</span></div>' +
+          '<input type="file" id="aiFile" accept=".txt,.md,.csv,.docx,.xlsx,.xls" hidden>' +
+          '<details class="mt-3"' + (st.text && !st.fileName ? ' open' : '') + '><summary style="cursor:pointer;font-size:13px;color:var(--muted)">或直接粘贴原文</summary>' +
+            '<textarea class="textarea mt-2" id="aiText" rows="6" placeholder="把客户的询价单原文贴进来">' + esc(st.text) + '</textarea></details>' +
+          '<div class="form-grid mt-4">' +
+            '<div class="field"><label for="aiCustomer">客户名称</label><input class="input" id="aiCustomer" value="' + esc(st.customer) + '" placeholder="AI 识别到会自动带出">' + (st.needCustomer ? '<span class="help" style="color:var(--danger)">客户版报价单要写客户名称，先填一下</span>' : '') + '</div>' +
+            aiMarginField('aiTarget', '目标净利率', st.target, 0, 90, 1, '净收入 ÷ 含税成交价') +
+            aiMarginField('aiMin', '最低净利率（底线）', st.min, 0, 90, 1, '低于它要 G1 审批') +
+            aiMarginField('aiPurchase', '渠道进货折扣', st.purchase, 10, 150, 0.5, '按官方价折算厂商成本') +
           '</div>' +
+          '<div class="row wrap mt-4"><button class="btn btn-primary btn-lg" type="button" data-action="ai-run"' + (st.busy ? ' disabled' : '') + '>' + icon('spark') + (st.busy ? 'AI 拆解中…' : 'AI 拆解并报价') + '</button>' +
+            (st.result || st.error ? '<button class="btn btn-ghost" type="button" data-action="ai-clear">' + icon('refresh') + '清空重来</button>' : '') +
+            '<span class="help">' + (ready ? '能力服务在线' + (kbInfo ? ' · ' + (kbInfo.serviceSkus || 0) + ' 类物料 · 快照 ' + esc(kbInfo.capturedAt || '') : '') : '能力服务未连接：先在「规则与设置」里连上能力服务') + '</span></div>' +
         '</div>' +
-        '<div class="form-section">' +
-          '<div class="section-title"><span class="idx">3</span>回款与资金<span class="hint">账期越长，底价越高</span></div>' +
-          '<div class="form-grid">' +
-            '<div class="field"><label for="fPrepay">预付比例</label><div class="range-row"><input id="fPrepay" type="range" min="0" max="100" step="5" value="' + Math.round(d.prepayRatio * 100) + '" data-q="prepayPct"><div class="input-affix" style="width:96px"><input class="input num" type="number" min="0" max="100" step="5" value="' + Math.round(d.prepayRatio * 100) + '" data-q="prepayPct"><span class="affix">%</span></div></div></div>' +
-            '<div class="field"><label for="fDays">账期</label><div class="input-affix"><input class="input num" id="fDays" type="number" min="0" max="365" step="5" value="' + d.paymentDays + '" data-q="paymentDays"><span class="affix">天</span></div></div>' +
-            '<div class="field"><label for="fCapital">年化资金成本</label><div class="input-affix"><input class="input num" id="fCapital" type="number" min="0" max="50" step="0.5" value="' + Math.round(d.capitalRate * 1000) / 10 + '" data-q="capitalPct"><span class="affix">%</span></div></div>' +
-            '<div class="field"><label for="fRebate">厂商返佣率</label><div class="input-affix"><input class="input num" id="fRebate" type="number" min="0" max="100" step="0.5" value="' + Math.round(d.rebateRate * 1000) / 10 + '" data-q="rebatePct"><span class="affix">%</span></div><span class="help">按成本含税计，季度结算</span></div>' +
-            '<div class="field"><label for="fVat">增值税率</label><div class="input-affix"><input class="input num" id="fVat" type="number" min="0" max="30" step="1" value="' + Math.round(d.vatRate * 1000) / 10 + '" data-q="vatPct"><span class="affix">%</span></div></div>' +
-            '<div class="field"><label for="fNote">本单备注</label><input class="input" id="fNote" value="' + esc(d.note || '') + '" data-q="note" placeholder="如：客户拿竞品报价压价"></div>' +
-          '</div>' +
-        '</div>' +
-        '<div class="form-section" style="background:var(--surface-2)"><div class="row wrap" style="font-size:12px;color:var(--muted)">' + icon('shield') + '<span>价格快照会随报价单冻结，审批后不可改口径。</span><button class="btn btn-ghost btn-sm" type="button" data-action="reset-draft" style="margin-left:auto">重置为示例</button></div></div>' +
-      '</div>' +
-      '<aside class="result-panel card"><div id="quoteResultPanel">' + quoteResultHTML(d) + '</div></aside>' +
+      '</section>' +
+      '<div class="mt-4" id="aiResult">' + ((st.result || st.error || st.busy) ? aiResultHTML(st) : '') + '</div>' +
     '</div>';
   }
 
@@ -1411,7 +1430,6 @@
     title: '报价引擎', crumb: '工作台 / 报价引擎', render: renderQuote,
     actions: function () {
       return '<a class="btn btn-outline" href="#/kb">' + icon('book') + '<span class="btn-label">查机型价</span></a>' +
-        '<button class="btn btn-outline" type="button" data-action="reset-draft">' + icon('refresh') + '<span class="btn-label">重置示例</span></button>' +
         '<a class="btn btn-primary" href="#/quotes">' + icon('file') + '<span class="btn-label">报价单台账</span></a>';
     }
   });
