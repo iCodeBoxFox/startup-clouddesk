@@ -40,3 +40,21 @@ ssh root@101.200.189.184 'cd /srv/startup-studio/apps/clouddesk/current && rm -r
 ```
 
 `DEPLOY.md`、`topics-pool.js`、`kb*` 保留。
+
+## AI 报价（能力服务）
+
+报价引擎「AI 报价」= 大模型拆需求 + 报价知识库定价：
+
+1. 前端调用 `POST /clouddesk-api/quote`，nginx 把 `/clouddesk-api/` 反代到 `127.0.0.1:4318`（配置在 `/etc/nginx/startup-studio.d/clouddesk.conf`）。
+2. 服务端文件：`/srv/clouddesk-api/server.mjs`、`quote-core.mjs`、`prompts/quote.md`、`kb-services.json`、`kb-cvm-prices.json`。
+3. 更新接口或 Skill：
+
+```bash
+scp bridge/server.mjs bridge/quote-core.mjs root@101.200.189.184:/srv/clouddesk-api/
+scp bridge/prompts/quote.md root@101.200.189.184:/srv/clouddesk-api/prompts/
+scp kb-cvm-prices.json kb-services.json root@101.200.189.184:/srv/clouddesk-api/
+ssh root@101.200.189.184 'systemctl restart clouddesk-api'
+```
+
+4. 价格只来自知识库：`kb-services.json` 里 `price=null` 的物料在报价里标「待核价」，不会猜价；改价目后重启服务或等 60 秒缓存过期。
+5. 推理型模型（deepseek-flash）会先花 token 思考，`/quote` 的 `max_tokens` 给到 16000；给少了 `content` 会是空串。

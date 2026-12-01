@@ -178,9 +178,32 @@
       o = o || {};
       var st = this.state;
       var settings = st.settings;
+      var lines = (Array.isArray(o.lines) ? o.lines : []).map(function (l) {
+        return {
+          itemId: String(l.itemId || ''),
+          name: String(l.name || '').slice(0, 80),
+          spec: String(l.spec || '').slice(0, 200),
+          qty: Number(l.qty) || 0,
+          unit: String(l.unit || '').slice(0, 20),
+          key: String(l.key || ''),
+          skuName: String(l.skuName || '').slice(0, 80),
+          skuSpec: String(l.skuSpec || '').slice(0, 120),
+          listUnit: Number(l.listUnit) || 0,
+          listAmount: Number(l.listAmount) || 0,
+          costAmount: Number(l.costAmount) || 0,
+          purchase: Number(l.purchase) || 0,
+          source: String(l.source || '').slice(0, 200),
+          capturedAt: String(l.capturedAt || '').slice(0, 30)
+        };
+      });
+      var unpriced = (Array.isArray(o.unpriced) ? o.unpriced : []).map(function (u) {
+        return { name: String(u.name || '').slice(0, 80), spec: String(u.spec || '').slice(0, 200), qty: Number(u.qty) || 0, unit: String(u.unit || '').slice(0, 20), reason: String(u.reason || '').slice(0, 160) };
+      });
+      var linesList = lines.reduce(function (a, l) { return a + l.listAmount; }, 0);
+      var linesCost = lines.reduce(function (a, l) { return a + l.costAmount; }, 0);
       var params = {
-        listAmount: Number(o.listAmount) || 0,
-        unitCost: Number(o.unitCost) || 0,
+        listAmount: lines.length ? Math.round(linesList * 100) / 100 : (Number(o.listAmount) || 0),
+        unitCost: lines.length ? Math.round(linesCost * 100) / 100 : (Number(o.unitCost) || 0),
         discount: Number(o.discount) || 0,
         vatRate: o.vatRate != null ? o.vatRate : settings.vatRate,
         rebateRate: o.rebateRate != null ? o.rebateRate : settings.rebateRate,
@@ -189,12 +212,19 @@
         capitalRate: o.capitalRate != null ? o.capitalRate : settings.capitalRate,
         deliveryCost: o.deliveryCost != null ? o.deliveryCost : 0,
         targetMargin: o.targetMargin != null ? o.targetMargin : settings.targetMargin,
-        minMargin: settings.minMargin
+        minMargin: o.minMargin != null ? Number(o.minMargin) : settings.minMargin
       };
       var result = E.calcQuote(params);
-      var tiers = E.computeTiers(params);
+      var givenTiers = Array.isArray(o.tiers) ? o.tiers.filter(function (t) { return t && t.key && Number(t.dealAmount) > 0; }).map(function (t) {
+        return {
+          key: String(t.key), name: String(t.name || ''), discount: Number(t.discount) || 0,
+          dealAmount: Number(t.dealAmount) || 0, netProfit: Number(t.netProfit) || 0,
+          netMargin: Number(t.netMargin) || 0, belowFloor: !!t.belowFloor, requiresG1: !!t.requiresG1
+        };
+      }) : [];
+      var tiers = givenTiers.length ? givenTiers : E.computeTiers(params);
       // 高于底线的报价：把推荐档对齐到本次实际成交价，客户版三档里的“推荐档”就是销售报的价
-      if (tiers.length && !result.belowFloor && result.netMargin >= settings.minMargin - 1e-9) {
+      if (!givenTiers.length && tiers.length && !result.belowFloor && result.netMargin >= settings.minMargin - 1e-9) {
         tiers = tiers.map(function (t) {
           if (t.key !== 'recommended') return t;
           return {
@@ -205,7 +235,7 @@
           };
         });
       }
-      var reasons = E.gateReasons(result, settings);
+      var reasons = E.gateReasons(result, Object.assign({}, settings, { minMargin: params.minMargin }));
       var wantDraft = o.status === 'draft';
       var needGate = reasons.length > 0 || (!wantDraft && settings.autoApprove === false);
       var status = wantDraft ? 'draft' : (needGate ? 'pending' : 'locked');
@@ -231,6 +261,8 @@
         params: params,
         result: result,
         tiers: tiers,
+        lines: lines,
+        unpriced: unpriced,
         gate: { reasons: reasons, required: status === 'pending', checkedAt: nowStamp() },
         approval: status === 'locked'
           ? { status: 'approved', approver: '系统自动', at: nowStamp(), note: '高于最低成交价与净利红线，自动锁单' }
