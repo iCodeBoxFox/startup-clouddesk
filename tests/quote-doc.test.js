@@ -1,0 +1,111 @@
+/* CloudDesk 客户版报价单单测：node tests/quote-doc.test.js
+ * 覆盖两处线上发现的报价单问题：
+ * 1) 「推荐方案：推荐档 NaN」—— 金额拼接多了一个一元加号；
+ * 2) 按标价成交（折扣 100%）时，标准档与推荐档同价，客户版出现两行同价、服务更少的方案。
+ */
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const mem = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+  setItem: (k, v) => { mem.set(k, String(v)); },
+  removeItem: (k) => { mem.delete(k); }
+};
+globalThis.CloudDeskEngine = require('../engine.js');
+require('../seed.js');
+require('../demo.js');
+require('../store.js');
+const E = globalThis.CloudDeskEngine;
+const Store = globalThis.CloudDeskStore;
+
+let passed = 0;
+const failures = [];
+function test(name, fn) {
+  try { fn(); passed++; console.log('  ok  ' + name); }
+  catch (err) { failures.push({ name, message: err.message }); console.log('FAIL  ' + name + '\n      ' + err.message); }
+}
+
+Store.loadDemo();
+// 与线上默认规则一致（报价引擎默认参数）
+Object.assign(Store.state.settings, {
+  vatRate: 0.06, rebateRate: 0.05, prepayRatio: 0.3, paymentDays: 60,
+  capitalRate: 0.08, targetMargin: 0.15, minMargin: 0.12, validityDays: 15
+});
+
+const base = {
+  customerName: '北京某某科技有限公司',
+  product: '腾讯云 CVM SA9.LARGE8 · 4核8GB · 北京 · 包年 · 3 台',
+  seats: 3, listAmount: 6046, unitCost: 5139, deliveryCost: 0, source: 'manual'
+};
+const quoteAt = (discount) => Store.createQuote(Object.assign({}, base, { discount }));
+
+console.log('\nCloudDesk 客户版报价单单测\n');
+
+test('按标价成交（100%）时不再出现两行同价：只留标准档 + 底线档', () => {
+  const q = quoteAt(1);
+  const tiers = E.docTiers(q);
+  assert.deepStrictEqual(tiers.map((t) => t.key), ['standard', 'floor'], 'keys=' + tiers.map((t) => t.key));
+  const std = tiers[0], floor = tiers[1];
+  assert.strictEqual(std.dealAmount, 6046);
+  assert.strictEqual(Math.round(floor.dealAmount), 5792, '底线价=' + floor.dealAmount);
+  assert.ok(std.dealAmount !== floor.dealAmount, '两档金额不该相同');
+  assert.ok(std.primary, '推荐标记应落在标准档');
+  assert.ok(!floor.primary, '底线档不该被标成推荐');
+});
+
+test('推荐方案金额是数字，不是 NaN', () => {
+  const q = quoteAt(1);
+  const tiers = E.docTiers(q);
+  const primary = tiers.filter((t) => t.primary)[0];
+  assert.ok(primary, '缺少推荐档');
+  assert.ok(Number.isFinite(Number(primary.dealAmount)), '推荐金额不是数字：' + primary.dealAmount);
+  assert.ok(!/NaN/.test(JSON.stringify(tiers)), '档位里出现 NaN');
+});
+
+test('给了折扣（96%）时仍是三档，推荐档就是本次成交价', () => {
+  const q = quoteAt(0.96);
+  const tiers = E.docTiers(q);
+  assert.deepStrictEqual(tiers.map((t) => t.key), ['standard', 'recommended', 'floor']);
+  const rec = tiers.filter((t) => t.primary)[0];
+  assert.strictEqual(rec.key, 'recommended');
+  assert.strictEqual(rec.dealAmount, q.dealAmount);
+  assert.ok(rec.dealAmount < tiers[0].dealAmount, '推荐档应低于标准档');
+  assert.ok(rec.dealAmount > tiers[2].dealAmount, '推荐档应高于底线档');
+});
+
+test('低于底线进 G1 审批时，推荐档不会被改写成成交价', () => {
+  const q = quoteAt(0.9);
+  assert.strictEqual(q.status, 'pending', 'status=' + q.status);
+  const tiers = E.docTiers(q);
+  const rec = tiers.filter((t) => t.primary)[0];
+  assert.strictEqual(rec.key, 'recommended');
+  assert.notStrictEqual(rec.dealAmount, q.dealAmount, '低于底线的单不该把推荐档对齐成成交价');
+  assert.ok(rec.dealAmount > q.dealAmount, '推荐档应高于成交价');
+});
+
+test('报价单没存档位时按参数重算，仍然可用', () => {
+  const q = quoteAt(1);
+  q.tiers = [];
+  const tiers = E.docTiers(q);
+  assert.strictEqual(tiers.length, 3, '应从参数重算出三档');
+  assert.ok(tiers.filter((t) => t.primary).length === 1, '应恰好有一个推荐档');
+});
+
+test('docTiers 不改动报价单里已存的档位（快照不被篡改）', () => {
+  const q = quoteAt(1);
+  const before = JSON.stringify(q.tiers);
+  E.docTiers(q);
+  assert.strictEqual(JSON.stringify(q.tiers), before);
+});
+
+test('源码守卫：客户版报价单用 docTiers，且金额拼接不再多一个加号', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  assert.ok(src.indexOf('E.docTiers(q)') >= 0, '报价单应改用 E.docTiers');
+  assert.ok(!/'\s*\+\s*\+\s*fmtMoney/.test(src), '金额前多了个一元加号，会把金额拼成 NaN');
+});
+
+console.log('\n结果：' + passed + ' 通过，' + failures.length + ' 失败\n');
+if (failures.length) process.exit(1);

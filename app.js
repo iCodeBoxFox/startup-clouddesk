@@ -1023,9 +1023,9 @@
   /* ---------------- quote doc ---------------- */
   function quoteDocHTML(q) {
     var meta = quoteMeta(q);
-    var tiers = q.tiers && q.tiers.length ? q.tiers : E.computeTiers(q.params);
-    if (!tiers.length) tiers = [{ key: 'recommended', name: '推荐价', discount: q.discount, dealAmount: q.dealAmount, netProfit: q.result ? q.result.netProfit : 0, netMargin: q.result ? q.result.netMargin : 0, belowFloor: false, requiresG1: false }];
-    var rec = tiers.find(function (t) { return t.key === 'recommended'; }) || tiers[1] || tiers[0];
+    var tiers = E.docTiers(q);
+    if (!tiers.length) tiers = [{ key: 'recommended', name: '推荐价', primary: true, discount: q.discount, dealAmount: q.dealAmount, netProfit: q.result ? q.result.netProfit : 0, netMargin: q.result ? q.result.netMargin : 0, belowFloor: false, requiresG1: false }];
+    var rec = tiers.filter(function (t) { return t.primary; })[0] || tiers[tiers.length - 1];
     var customer = Store.customer(q.customerId);
     var statusText = meta.label;
     var stamp = '';
@@ -1046,7 +1046,7 @@
       '</div>' +
       '<table><thead><tr><th style="width:16%">方案</th><th>服务内容</th><th style="width:19%">合同金额（含税）</th><th style="width:24%">付款安排</th></tr></thead><tbody>' +
         tiers.map(function (t) {
-          var isRec = rec && t.key === rec.key;
+          var isRec = !!t.primary;
           var tierName = t.key === 'standard' ? '标准档' : (t.key === 'recommended' ? '推荐档' : '基础档');
           var tierService = t.key === 'standard' ? '；含季度用量复盘、续费提醒与专属客户经理'
             : t.key === 'recommended' ? '；含季度用量复盘与续费提醒'
@@ -1056,7 +1056,7 @@
         }).join('') +
       '</tbody></table>' +
       '<h4>推荐方案</h4>' +
-      '<p style="margin:0 0 6px">推荐方案：' + (rec ? (rec.key === 'standard' ? '标准档' : (rec.key === 'recommended' ? '推荐档' : '基础档')) : '推荐档') + ' ' + + fmtMoney(rec ? rec.dealAmount : q.dealAmount) + '（含 ' + Math.round(q.params.vatRate * 100) + '% 增值税）。含 7×12 小时工单响应、季度用量复盘、到期前 90/60/30/7 天续费提醒。</p>' +
+      '<p style="margin:0 0 6px">推荐方案：' + (rec ? (rec.key === 'standard' ? '标准档' : (rec.key === 'recommended' ? '推荐档' : '基础档')) : '推荐档') + ' ' + fmtMoney(rec ? rec.dealAmount : q.dealAmount) + '（含 ' + Math.round(q.params.vatRate * 100) + '% 增值税）。含 7×12 小时工单响应、季度用量复盘、到期前 90/60/30/7 天续费提醒。</p>' +
       '<h4>付款与开票</h4>' +
       '<ul class="doc-terms">' +
         '<li>预付款：合同签署后 5 个工作日内支付 ' + Math.round(q.params.prepayRatio * 100) + '%（' + fmtMoney(q.dealAmount * q.params.prepayRatio) + '）。</li>' +

@@ -172,6 +172,25 @@
     });
   }
 
+  /** 客户版报价单的三档：成交价与标价相同时，标准档和推荐档会同一价格，
+   *  客户版只保留标准档（推荐 = 标准档），避免一张单出现两行同价、服务却更少的方案。
+   *  primary 标出这单实际推荐哪一档。 */
+  function docTiers(q) {
+    var tiers = (q && q.tiers && q.tiers.length ? q.tiers : computeTiers(q && q.params)) || [];
+    tiers = tiers.map(function (t) { return Object.assign({}, t); });
+    var std = null, rec = null;
+    tiers.forEach(function (t) { if (t.key === 'standard') std = t; if (t.key === 'recommended') rec = t; });
+    if (std && rec && Math.abs(Number(std.dealAmount) - Number(rec.dealAmount)) < 1) {
+      tiers = tiers.filter(function (t) { return t.key !== 'recommended'; });
+      std.primary = true;
+    } else if (rec) {
+      rec.primary = true;
+    } else if (tiers.length) {
+      tiers[Math.min(1, tiers.length - 1)].primary = true;
+    }
+    return tiers;
+  }
+
   /** 是否必须走 G1 审批；返回原因数组 */
   function gateReasons(result, settings) {
     var reasons = [];
@@ -257,6 +276,7 @@
     normalize: normalize,
     calcQuote: calcQuote,
     computeTiers: computeTiers,
+    docTiers: docTiers,
     gateReasons: gateReasons,
     quoteStatus: quoteStatus,
     todayISO: todayISO,
