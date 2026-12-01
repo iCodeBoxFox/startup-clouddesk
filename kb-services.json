@@ -19,7 +19,8 @@
       "priceNote": "集群管理费按规格按小时计费；年价由 0.13 元/小时 × 24 × 365 折算",
       "note": "官方为按量计费（元/小时/集群，L5 0.13），无包年档；节点、CLB、云硬盘另计",
       "sourceTitle": "容器服务 TKE 计费概述",
-      "sourceLocator": "计费方式 → 按量计费（元/小时/集群）→ 集群规格 L5 0.13 元/小时"
+      "sourceLocator": "计费方式 → 按量计费（元/小时/集群）→ 集群规格 L5 0.13 元/小时",
+      "verifiedFrom": "doc"
     },
     {
       "key": "cbs-ssd",
@@ -33,9 +34,27 @@
       "sourceUrl": "https://cloud.tencent.com/document/product/362/2413",
       "capturedAt": "2026-12-01",
       "priceNote": "按容量计价：1 元/GiB/月（北京 SSD 云硬盘包年包月）",
-      "note": "北京其他类型：高性能 0.35、通用型 SSD 0.5、增强型 SSD 1 元/GiB/月；快照与超基线 IOPS 另计",
+      "note": "这一档是「SSD 云硬盘」1 元/GiB/月；客户写「通用 SSD」应匹配 cbs-general-ssd（0.5）",
       "sourceTitle": "云硬盘价格总览",
-      "sourceLocator": "北京 → SSD 云硬盘 → 包年包月 1 元/GiB/月"
+      "sourceLocator": "华北地区（北京）→ SSD 云硬盘 1 元/GiB/月",
+      "verifiedFrom": "doc"
+    },
+    {
+      "key": "cbs-general-ssd",
+      "name": "云硬盘（通用型 SSD）",
+      "spec": "通用型 SSD 云硬盘，按容量，北京",
+      "unit": "GiB/月",
+      "billing": "usage",
+      "period": "month",
+      "price": 0.5,
+      "purchase": 0.85,
+      "sourceUrl": "https://cloud.tencent.com/document/product/362/2413",
+      "capturedAt": "2026-12-02",
+      "verifiedFrom": "doc",
+      "sourceTitle": "云硬盘价格总览",
+      "sourceLocator": "华北地区（北京）→ 通用型 SSD 云硬盘 0.5 元/GiB/月",
+      "priceNote": "按容量计价：0.5 元/GiB/月（北京 通用型 SSD）",
+      "note": "询价单写「通用 SSD」时用这一档；同表北京：高性能 0.35、SSD 1.0、增强型 1.0、极速型 1.0"
     },
     {
       "key": "cdb-mysql",
@@ -170,7 +189,8 @@
         }
       ],
       "storagePricePerGBMonth": 0.72,
-      "yearDiscount": 0.83
+      "yearDiscount": 0.83,
+      "verifiedFrom": "purchase-page"
     },
     {
       "key": "cdb-postgres",
@@ -227,7 +247,8 @@
         }
       ],
       "storagePricePerGBMonth": 0.72,
-      "yearDiscount": 1.0
+      "yearDiscount": 1.0,
+      "verifiedFrom": "purchase-page"
     },
     {
       "key": "redis",
@@ -246,7 +267,8 @@
       "sourceLocator": "购买页 → 地域北京 → 标准架构 → 内存容量（2GB=152元/月，4GB=304元/月）",
       "pricingModel": "per-gb",
       "pricePerGBMonth": 38,
-      "nodes": 2
+      "nodes": 2,
+      "verifiedFrom": "purchase-page"
     },
     {
       "key": "vpc",
@@ -262,7 +284,8 @@
       "priceNote": "VPC、子网、安全组免费",
       "note": "对等连接、云联网、流日志、网络 ACL 另计费",
       "sourceTitle": "私有网络 VPC 计费说明",
-      "sourceLocator": "VPC、子网、安全组免费；对等连接/云联网/流日志另计"
+      "sourceLocator": "VPC、子网、安全组免费；对等连接/云联网/流日志另计",
+      "verifiedFrom": "doc"
     },
     {
       "key": "clb",
@@ -278,7 +301,8 @@
       "priceNote": "实例费 144 元/月，监听不另收费；网络费另计",
       "note": "公网 CLB 另付网络费（按流量或按带宽）；按量计费实例 0.2 元/小时",
       "sourceTitle": "负载均衡 CLB 计费概述",
-      "sourceLocator": "公网 CLB 实例费 144 元/月（包年包月），监听不另收费"
+      "sourceLocator": "公网 CLB 实例费 144 元/月（包年包月），监听不另收费",
+      "verifiedFrom": "doc"
     },
     {
       "key": "nat",
@@ -294,7 +318,8 @@
       "priceNote": "实例费按官网优惠价 0.195 元/小时折算；CU 费与 EIP 另计",
       "note": "NAT 只有按量计费；CU 费随流量增长，报价只含实例费",
       "sourceTitle": "NAT 网关计费概述",
-      "sourceLocator": "标准型实例费 0.195 元/小时（官网优惠价）"
+      "sourceLocator": "标准型实例费 0.195 元/小时（官网优惠价）",
+      "verifiedFrom": "doc"
     },
     {
       "key": "eip",
@@ -310,7 +335,8 @@
       "priceNote": "按流量计费且已绑定资源时不收 IP 资源费；按带宽或闲置时 0.2 元/小时/个",
       "note": "绑定后另收公网流量费；IP 资源费 0.2 元/小时/个只在未绑定或按带宽计费时产生",
       "sourceTitle": "弹性公网 IP 计费概述",
-      "sourceLocator": "IP 资源费 0.20 元/小时/个（按带宽或未绑定资源时收）"
+      "sourceLocator": "IP 资源费 0.20 元/小时/个（按带宽或未绑定资源时收）",
+      "verifiedFrom": "doc"
     },
     {
       "key": "egress-traffic",
@@ -326,7 +352,8 @@
       "priceNote": "中国内地公网流量 0.8 元/GB",
       "note": "标准账户类型下流量费在 EIP 上收，不在 NAT 重复计费；阶梯价需以公网网络费用页复核",
       "sourceTitle": "NAT 网关计费 → 网络费用",
-      "sourceLocator": "中国内地公网流量 0.80 元/GB"
+      "sourceLocator": "中国内地公网流量 0.80 元/GB",
+      "verifiedFrom": "doc"
     },
     {
       "key": "cls",
@@ -337,12 +364,16 @@
       "period": "month",
       "price": null,
       "purchase": 0.85,
-      "sourceUrl": "https://cloud.tencent.com/document/product/614/45802",
-      "capturedAt": "2026-12-01",
-      "priceNote": "官方定价页未取到单价，需人工核价",
-      "note": "缺写流量、标准存储、索引三项单价；2 GB/日 是原始日志还是压缩后口径也要确认",
-      "sourceTitle": "日志服务 CLS 计费概述",
-      "sourceLocator": "写流量 / 标准存储 / 索引流量三项计费（单价需人工核价）"
+      "sourceUrl": "https://cloud.tencent.com/document/product/614/45803",
+      "capturedAt": "2026-12-02",
+      "priceNote": "综合价 0.5675 元/原始GB（写流量0.18×压缩1:4 + 索引0.35 + 日志存储0.0115×30天×0.25 + 索引存储0.0115×30天×0.25）",
+      "note": "推导价：假设压缩率 1:4、开全文索引、保留 30 天；2 GB/日 ≈ 34 元/月。实际以控制台账单为准",
+      "sourceTitle": "日志服务 CLS 产品定价",
+      "sourceLocator": "按使用功能计费 → 中国大陆（北京）：写流量 0.18 元/GB、标准索引 0.35 元/GB、标准日志/索引存储 0.0115 元/GB/日",
+      "verifiedFrom": "derived",
+      "pricingModel": "per-gb",
+      "pricePerGBMonth": 0.5675,
+      "nodes": 1
     },
     {
       "key": "cos",
@@ -358,7 +389,8 @@
       "priceNote": "官方定价页未取到单价，需人工核价",
       "note": "缺标准存储单价、请求费与外网下行流量费；存储类型与单/多 AZ 要锁定",
       "sourceTitle": "对象存储 COS 计费概述",
-      "sourceLocator": "标准存储（单 AZ）按容量计费（单价需人工核价）"
+      "sourceLocator": "标准存储（单 AZ）按容量计费（单价需人工核价）",
+      "verifiedFrom": "doc"
     },
     {
       "key": "cdn",
@@ -374,7 +406,25 @@
       "priceNote": "中国内地 0–2TB 阶梯 0.21 元/GB；HTTPS 请求费另计",
       "note": "HTTPS 请求数单独计费（单价未取到），年价未含；包年可买流量包",
       "sourceTitle": "内容分发网络 CDN 计费说明",
-      "sourceLocator": "中国内地按流量阶梯：0–2TB 0.21 元/GB"
+      "sourceLocator": "中国内地按流量阶梯：0–2TB 0.21 元/GB",
+      "verifiedFrom": "doc"
+    },
+    {
+      "key": "tke-intranet",
+      "name": "集群管理内网入口",
+      "spec": "Kubernetes API 私网访问入口（随集群提供）",
+      "unit": "个/年",
+      "billing": "fixed",
+      "period": "year",
+      "price": 0,
+      "purchase": 1,
+      "sourceUrl": "https://cloud.tencent.com/document/product/457/68803",
+      "capturedAt": "2026-12-02",
+      "verifiedFrom": "doc",
+      "sourceTitle": "容器服务 TKE 计费概述",
+      "sourceLocator": "集群费用只含集群管理费；内网访问入口随集群提供，不单独计费",
+      "priceNote": "随 TKE 集群提供，0 元",
+      "note": "若客户要求独立私网接入/专线，另按 VPC、CLB 或专线计费"
     }
   ]
 }
