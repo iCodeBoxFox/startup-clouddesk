@@ -1,0 +1,17 @@
+[Unit]
+Description=CloudDesk capability API (topics / LLM / publish)
+After=network.target clouddesk-config.service
+Requires=clouddesk-config.service
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/clouddesk-api
+EnvironmentFile=/run/clouddesk-api.env
+ExecStart=/srv/clouddesk/runtime/bin/node /srv/clouddesk-api/server.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

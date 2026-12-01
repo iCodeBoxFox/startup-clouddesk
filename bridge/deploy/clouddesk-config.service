@@ -1,0 +1,11 @@
+[Unit]
+Description=CloudDesk API config from SQLite
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /srv/clouddesk-api/load_config.py /run/clouddesk-api.env
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
