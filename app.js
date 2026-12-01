@@ -258,32 +258,66 @@
     online: function () { return this.status === 'online' && !!this.info; },
     ai: function () { return this.online() && this.info.llm && this.info.llm.configured; },
     canPublish: function () { return this.online() && this.info.publish && this.info.publish.chrome; },
+    /* 健康检查：先试当前配置的地址，失败再试默认地址；失败后自动重试 3 次（2s/6s/15s），
+       避免服务刚重启或页面开得早就一直显示「未连接」。 */
     check: function (force) {
       var self = this;
       if (self._p && !force) return self._p;
       self.status = 'checking'; updateBridgeChip();
       var cfg = self.config();
-      var ctrl = new AbortController();
-      var timer = setTimeout(function () { ctrl.abort(); }, 2500);
-      self._p = fetch(cfg.url + '/health', { signal: ctrl.signal })
-        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-        .then(function (data) {
-          clearTimeout(timer);
-          if (!data || !data.ok) throw new Error('服务返回异常');
-          self.info = data; self.status = 'online'; self.error = ''; self.lastCheck = Date.now();
+      var urls = [cfg.url];
+      var def = String(self.defaultUrl() || '').replace(/\/+$/, '');
+      if (def && urls.indexOf(def) < 0) urls.push(def);
+      var lastErr = null;
+      function probe(url) {
+        var ctrl = new AbortController();
+        var timer = setTimeout(function () { ctrl.abort(); }, 5000);
+        return fetch(url + '/health', { signal: ctrl.signal })
+          .then(function (r) {
+            clearTimeout(timer);
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json().then(function (d) { return { url: url, data: d }; });
+          })
+          .catch(function (err) {
+            clearTimeout(timer);
+            lastErr = (err && err.name === 'AbortError') ? '连接超时' : ((err && err.message) || '连接失败');
+            throw err;
+          });
+      }
+      function tryAll(i) {
+        if (i >= urls.length) return Promise.reject(new Error(lastErr || '连接失败'));
+        return probe(urls[i]).catch(function () { return tryAll(i + 1); });
+      }
+      self._p = tryAll(0)
+        .then(function (hit) {
+          if (!hit.data || !hit.data.ok) throw new Error('服务返回异常');
+          self.info = hit.data; self.status = 'online'; self.error = ''; self.lastCheck = Date.now();
+          self.retry = 0; self.usedUrl = hit.url;
           updateBridgeChip();
-          if (typeof CD.refresh === 'function' && /(content|settings)/.test(location.hash)) CD.refresh();
-          return data;
+          if (typeof CD.refresh === 'function' && /(content|settings|quote)/.test(location.hash)) CD.refresh();
+          return hit.data;
         })
         .catch(function (err) {
-          clearTimeout(timer);
-          self.status = 'offline'; self.info = null; self.error = (err && err.message) || '连接失败'; self.lastCheck = Date.now();
+          self.status = 'offline'; self.info = null;
+          self.error = ((err && err.message) || '连接失败') + '（' + cfg.url + '）';
+          self.lastCheck = Date.now();
           updateBridgeChip();
-          if (typeof CD.refresh === 'function' && /(content|settings)/.test(location.hash)) CD.refresh();
+          if (typeof CD.refresh === 'function' && /(content|settings|quote)/.test(location.hash)) CD.refresh();
+          var deltas = [2000, 6000, 15000];
+          var n = self.retry || 0;
+          if (n < deltas.length) {
+            self.retry = n + 1;
+            setTimeout(function () { self.check(true); }, deltas[n]);
+          }
           return null;
         })
         .then(function (x) { self._p = null; return x; });
       return self._p;
+    },
+    /* 动作前确保连上：返回 Promise<boolean> */
+    ensure: function () {
+      if (this.online()) return Promise.resolve(true);
+      return this.check(true).then(function () { return !!CD.bridge.online(); });
     },
     call: function (path, opts) {
       opts = opts || {};
@@ -841,7 +875,7 @@
 
   function aiResultHTML(st) {
     if (st.error) {
-      return '<div class="card"><div class="card-body"><div class="risk-box risk-danger">' + icon('alert') + '<div><b>报价没跑通。</b>' + esc(st.error) + (st.hint ? '<br><span class="tiny muted">' + esc(st.hint) + '</span>' : '') + '</div></div><div class="row mt-3"><button class="btn btn-outline" type="button" data-action="ai-run">' + icon('refresh') + '重新解析</button></div></div></div>';
+      return '<div class="card"><div class="card-body"><div class="risk-box risk-danger">' + icon('alert') + '<div><b>报价没跑通。</b>' + esc(st.error) + (st.hint ? '<br><span class="tiny muted">' + esc(st.hint) + '</span>' : '') + '</div></div><div class="row wrap mt-3"><button class="btn btn-outline" type="button" data-action="ai-reconnect">' + icon('refresh') + '重试连接</button><button class="btn btn-ghost" type="button" data-action="ai-run">重新解析</button></div></div></div>';
     }
     if (st.busy) {
       return '<div class="card"><div class="card-body"><div class="callout">' + icon('spark') + '<div><b>AI 正在拆解需求并匹配知识库…</b><br><span class="tiny muted">通常 40–60 秒：先拆需求行，再逐行按官网价核价，最后算本单报价与赚点。</span></div></div></div></div>';
@@ -906,8 +940,19 @@
     var box = document.getElementById('aiText');
     var text = box ? box.value : st.text;
     if (!text.trim()) { toast('请先上传或粘贴客户需求单', 'err'); if (box) box.focus(); return; }
-    if (!(CD.bridge && CD.bridge.online())) { toast('能力服务未连接：AI 报价需要能力服务和大模型', 'err'); return; }
-    st.text = text; st.error = ''; st.hint = ''; st.busy = true;
+    st.text = text; st.error = ''; st.hint = '';
+    if (!(CD.bridge && CD.bridge.online())) {
+      st.busy = true; refresh();
+      CD.bridge.ensure().then(function (ok) {
+        if (ok) { CD.actions['ai-run'](el); return; }
+        st.busy = false;
+        st.error = '能力服务未连接：' + (CD.bridge.error || '连接失败');
+        st.hint = '检查 ' + CD.bridge.config().url + ' 的 /health 是否可访问；修好后点「重试连接」。';
+        refresh();
+      });
+      return;
+    }
+    st.busy = true;
     var view = document.getElementById('aiResult');
     if (view) view.innerHTML = aiResultHTML(st);
     CD.bridge.call('/quote', { method: 'POST', timeout: 120000, body: { text: text, rebate: st.rebate / 100, targetPoints: st.targetPoints / 100, minPoints: st.minPoints / 100 } })
@@ -923,6 +968,17 @@
         st.hint = err && err.status === 503 ? '能力服务没有配置大模型（LLM_BASE_URL / LLM_API_KEY）。' : '可以再试一次；或先在「规则与设置」里确认能力服务已连接。';
         refresh();
       });
+  };
+
+  CD.actions['ai-reconnect'] = function () {
+    var st = aiState();
+    st.error = ''; st.hint = ''; st.busy = true;
+    refresh();
+    CD.bridge.check(true).then(function (info) {
+      st.busy = false;
+      refresh();
+      toast(info ? '能力服务已连接' : '还是连不上：' + (CD.bridge.error || ''), info ? 'ok' : 'err');
+    });
   };
 
   CD.actions['ai-clear'] = function () {
@@ -1090,7 +1146,7 @@
           '</div>' +
           '<div class="row wrap mt-4"><button class="btn btn-primary btn-lg" type="button" data-action="ai-run"' + (st.busy ? ' disabled' : '') + '>' + icon('spark') + (st.busy ? 'AI 拆解中…' : 'AI 拆解并报价') + '</button>' +
             (st.result || st.error ? '<button class="btn btn-ghost" type="button" data-action="ai-clear">' + icon('refresh') + '清空重来</button>' : '') +
-            '<span class="help">' + (ready ? '能力服务在线' + (kbInfo ? ' · ' + (kbInfo.serviceSkus || 0) + ' 类物料 · 快照 ' + esc(kbInfo.capturedAt || '') : '') : '能力服务未连接：先在「规则与设置」里连上能力服务') + '</span>' +
+            '<span class="help">' + (ready ? '能力服务在线' + (kbInfo ? ' · ' + (kbInfo.serviceSkus || 0) + ' 类物料 · 快照 ' + esc(kbInfo.capturedAt || '') : '') : '能力服务未连接（' + esc(CD.bridge.config().url) + '）：<a href="#" data-action="ai-reconnect">重试连接</a>') + '</span>' +
             '<label class="check" style="margin-left:auto"><input type="checkbox" id="aiInternal"' + (st.showInternal ? ' checked' : '') + '><span>报价单带赚点与来源（内部版）</span></label></div>' +
         '</div>' +
       '</section>' +
