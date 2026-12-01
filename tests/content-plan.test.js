@@ -95,5 +95,51 @@ test('过期计划被清掉，重新补齐未来 7 天', () => {
   assert.strictEqual(rows.length, 7);
 });
 
+/* 反馈 fb-ede2e42d9972：生成后自动发布到当天平台，台账与计划状态自动回写 */
+test('生成后自动发布：台账写到计划当天，计划状态变已发布', () => {
+  const row = Store.ensureContentPlan(7)[0];
+  const key = row.date + '|' + row.platform + '|' + row.topic.toLowerCase();
+  const res = Store.publishContent({
+    platform: row.platform, date: row.date, topic: row.topic, title: '自动发布单测',
+    dedupeKey: key, status: 'published', mode: 'bridge', note: '自动发布：已填入并点击发布'
+  });
+  assert.strictEqual(res.ok, true, res.reason);
+  assert.strictEqual(res.entry.date, row.date);
+  assert.strictEqual(res.entry.mode, 'bridge');
+  assert.strictEqual(Store.planStatus(Store.planRow(row.id)), 'published');
+  assert.ok(Store.planLedger(Store.planRow(row.id)).length >= 1);
+});
+
+test('自动发布失败：计划状态变发布失败，修好后可重试', () => {
+  const rows = Store.ensureContentPlan(7);
+  const row = rows[1];
+  const key = row.date + '|' + row.platform + '|' + row.topic.toLowerCase();
+  Store.markPlanGenerated(row.id, { id: 'pack_auto_fail' });
+  const bad = Store.publishContent({
+    platform: row.platform, date: row.date, topic: row.topic, title: '自动发布失败单测',
+    dedupeKey: key, status: 'failed', mode: 'bridge', note: '发布页跳到了登录'
+  });
+  assert.strictEqual(bad.ok, true, bad.reason);
+  assert.strictEqual(Store.planStatus(Store.planRow(row.id)), 'failed');
+  const retry = Store.publishContent({
+    platform: row.platform, date: row.date, topic: row.topic, title: '自动发布重试单测',
+    dedupeKey: key, status: 'published', mode: 'bridge', note: '重试后已发布'
+  });
+  assert.strictEqual(retry.ok, true, retry.reason);
+  assert.strictEqual(Store.planStatus(Store.planRow(row.id)), 'published');
+});
+
+test('自动发布结果映射：只有真填入才记发布，缺登录/缺视频不假装成功', () => {
+  const ok = Store.planPublishOutcome({ ok: true, filled: true, verified: { clicked: true, url: 'https://member.bilibili.com/x' } }, 'bilibili');
+  assert.strictEqual(ok.status, 'published');
+  const media = Store.planPublishOutcome({ ok: true, filled: true, needsMedia: true, verified: { url: 'https://creator.douyin.com/x' } }, 'douyin');
+  assert.strictEqual(media.status, 'assisted');
+  const login = Store.planPublishOutcome({ ok: true, filled: true, verified: { url: 'https://passport.bilibili.com/login' } }, 'bilibili');
+  assert.strictEqual(login.status, 'failed');
+  const broken = Store.planPublishOutcome({ ok: false, message: '没有找到 Chrome' }, 'xhs');
+  assert.strictEqual(broken.status, 'failed');
+  assert.ok(/Chrome/.test(broken.note));
+});
+
 console.log('\n结果：' + passed + ' 通过，' + failures.length + ' 失败\n');
 if (failures.length) process.exit(1);

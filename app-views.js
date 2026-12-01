@@ -752,40 +752,105 @@
     Store.save();
   }
 
+  /* ---------- 每日计划：生成后自动发到当天平台 ---------- */
+  function planVariant(pack, platform) {
+    var vs = (pack && pack.variants) || [];
+    return vs.find(function (v) { return v.key === platform; }) || null;
+  }
+
+  function planDedupeKey(row, pack, v) {
+    return row.date + '|' + v.key + '|' + String(pack.topic || '').toLowerCase();
+  }
+
+  function recordPlanPublish(row, pack, v, res) {
+    var out = Store.planPublishOutcome(res, v.key);
+    var saved = Store.publishContent({
+      platform: v.key, date: row.date, topic: pack.topic, title: v.title,
+      dedupeKey: planDedupeKey(row, pack, v), status: out.status, mode: 'bridge',
+      note: out.note, url: (res && res.url) || '', body: v.body, tags: v.tags
+    });
+    if (!saved.ok) { toast(saved.reason, 'err'); return saved; }
+    var pname = (Seed.platforms[v.key] || {}).name || v.key;
+    if (out.status === 'published') toast('已自动发布到 ' + pname + ' · 台账与计划状态已回写', 'ok');
+    else if (out.status === 'assisted') toast(pname + ' 已打开发布页：' + out.note, 'warn');
+    else toast(pname + ' 自动发布未完成：' + out.note, 'err');
+    return saved;
+  }
+
+  function publishPlanRow(row, pack, genMsg, manual) {
+    var v = planVariant(pack, row.platform);
+    var pname = (Seed.platforms[row.platform] || {}).name || row.platform;
+    var prefix = genMsg ? genMsg + '；' : '';
+    if (!v) { toast(prefix + '内容包里没有 ' + pname + ' 版本，未发布', 'warn'); return Promise.resolve(null); }
+    var existing = Store.contentByKey(planDedupeKey(row, pack, v));
+    if (existing) { toast(prefix + pname + '这条今天已有发布记录，未重复发布', 'warn'); return Promise.resolve(null); }
+    if (!CD.bridge.online()) { toast(prefix + '能力服务未连接，未自动发布到 ' + pname, 'warn'); return Promise.resolve(null); }
+    if (!CD.bridge.canPublish()) { toast(prefix + '当前服务没有 Chrome，未自动发布到 ' + pname, 'warn'); return Promise.resolve(null); }
+    if (!manual && row.date !== today()) { toast(prefix + '这条排在 ' + row.date + '，到当天再点「发布」', 'ok'); return Promise.resolve(null); }
+    if (planPublishingId) { toast(prefix + '另一条正在自动发布，稍后再试', 'warn'); return Promise.resolve(null); }
+    planPublishingId = row.id;
+    refresh();
+    toast('正在自动发布到 ' + pname + '…', 'ok');
+    return CD.bridge.call('/publish', {
+      method: 'POST', timeout: 120000,
+      body: { platform: row.platform, title: v.title, body: v.body, tags: v.tags, topic: pack.topic, autoPublish: CD.bridge.config().auto }
+    }).then(function (res) {
+      return recordPlanPublish(row, pack, v, res);
+    }).catch(function (err) {
+      return recordPlanPublish(row, pack, v, err.data || { ok: false, message: err.message, platform: row.platform });
+    }).then(function (saved) {
+      planPublishingId = '';
+      refresh();
+      return saved;
+    });
+  }
+
   var PLAN_STATUS_META = {
     planned: ['待生成', 'tag-warn'],
     generated: ['已生成', 'tag-accent'],
+    publishing: ['自动发布中…', 'tag-warn'],
     assisted: ['待确认', 'tag-warn'],
+    failed: ['发布失败', 'tag-danger'],
     published: ['已发布', 'tag-ok']
   };
+  var planPublishingId = '';
 
   function renderContentPlan() {
     var rows = Store.ensureContentPlan(7);
     var todayISO = today();
+    var canPlanPublish = CD.bridge.online() && CD.bridge.canPublish();
     var generated = 0, done = 0;
     var list = rows.map(function (r) {
-      var st = Store.planStatus(r);
+      var st = planPublishingId === r.id ? 'publishing' : Store.planStatus(r);
       if (st === 'generated') generated++;
       if (st === 'published') done++;
       var p = Seed.platforms[r.platform] || { name: r.platform, mark: '?', cls: '' };
       var meta = PLAN_STATUS_META[st] || PLAN_STATUS_META.planned;
       var isToday = r.date === todayISO;
+      var busy = contentBusy || !!planPublishingId;
+      var entries = Store.planLedger(r);
+      var assisted = entries.filter(function (x) { return x.status === 'assisted'; })[0];
+      var actions =
+        '<button class="btn btn-ghost btn-sm" type="button" data-action="plan-shuffle" data-plan="' + esc(r.id) + '"' + (busy ? ' disabled' : '') + '>' + icon('refresh') + '换一个</button>' +
+        '<button class="btn btn-outline btn-sm" type="button" data-action="plan-generate" data-plan="' + esc(r.id) + '"' + (busy ? ' disabled' : '') + '>' + icon('spark') + (st === 'planned' ? (canPlanPublish && isToday ? '生成并发布' : '生成这条') : '重新生成') + '</button>';
+      if (st === 'publishing') actions += '<button class="btn btn-primary btn-sm" type="button" disabled>' + icon('refresh') + '发布中…</button>';
+      else if (st === 'failed') actions += '<button class="btn btn-primary btn-sm" type="button" data-action="plan-publish" data-plan="' + esc(r.id) + '"' + (busy ? ' disabled' : '') + '>' + icon('send') + '重试发布</button>';
+      else if (assisted) actions += '<button class="btn btn-primary btn-sm" type="button" data-action="plan-mark" data-id="' + esc(assisted.id) + '">' + icon('check') + '标记已发布</button>';
+      else if (st === 'generated') actions += '<button class="btn btn-primary btn-sm" type="button" data-action="plan-publish" data-plan="' + esc(r.id) + '"' + (busy ? ' disabled' : '') + '>' + icon('send') + '发布</button>';
       return '<div class="plan-row' + (isToday ? ' is-today' : '') + '">' +
         '<div class="plan-date"><strong>' + esc(r.date.slice(5)) + '</strong><span>' + esc(r.weekday) + (isToday ? ' · 今天' : '') + '</span></div>' +
         '<div class="plan-platform"><span class="pf-mark ' + p.cls + '">' + p.mark + '</span><span>' + esc(p.name) + '</span></div>' +
         '<div class="plan-topic"><strong>' + esc(r.topic) + '</strong><div class="plan-points">' + (r.points || []).map(function (x) { return esc(x); }).join(' · ') + '</div></div>' +
         '<div class="plan-status"><span class="tag ' + meta[1] + '">' + meta[0] + '</span></div>' +
-        '<div class="plan-actions">' +
-          '<button class="btn btn-ghost btn-sm" type="button" data-action="plan-shuffle" data-plan="' + esc(r.id) + '"' + (contentBusy ? ' disabled' : '') + '>' + icon('refresh') + '换一个</button>' +
-          '<button class="btn btn-outline btn-sm" type="button" data-action="plan-generate" data-plan="' + esc(r.id) + '"' + (contentBusy ? ' disabled' : '') + '>' + icon('spark') + (st === 'generated' || st === 'published' ? '重新生成' : '生成这条') + '</button>' +
-        '</div></div>';
+        '<div class="plan-actions">' + actions + '</div></div>';
     }).join('');
     var todayRow = rows[0];
     var todayP = todayRow ? Seed.platforms[todayRow.platform] : null;
-    return '<div class="card mt-4" id="contentPlan"><div class="card-head"><div><h3>每日发布计划</h3><div class="sub">未来 7 天每天发什么主题、发到哪个平台；点「生成这条」直接带进下面的生成器，发布后台账自动回写状态。</div></div>' +
-      '<span class="tag tag-strong">' + (todayRow ? '今天 · ' + esc(todayP ? todayP.name : '') + ' · ' + (PLAN_STATUS_META[Store.planStatus(todayRow)] || PLAN_STATUS_META.planned)[0] : '') + '</span></div>' +
+    var todayStatus = todayRow ? (planPublishingId === todayRow.id ? 'publishing' : Store.planStatus(todayRow)) : 'planned';
+    return '<div class="card mt-4" id="contentPlan"><div class="card-head"><div><h3>每日发布计划</h3><div class="sub">未来 7 天每天发什么主题、发到哪个平台；点「生成并发布」生成内容后直接发到当天平台，台账和计划状态自动回写，不用再下去手动点。</div></div>' +
+      '<span class="tag tag-strong">' + (todayRow ? '今天 · ' + esc(todayP ? todayP.name : '') + ' · ' + (PLAN_STATUS_META[todayStatus] || PLAN_STATUS_META.planned)[0] : '') + '</span></div>' +
       '<div class="card-body"><div class="plan-list">' + list + '</div>' +
-      '<p class="help mt-2">平台按日期在 B站 / 抖音 / 小红书 / 视频号 之间轮换，主题来自选题池（底池 + Skill 扩张）；已生成 ' + generated + ' 天 · 已发布 ' + done + ' 天。「换一个」换主题，生成后状态变「已生成」，发布并确认后台账标记「已发布」。</p></div></div>';
+      '<p class="help mt-2">平台按日期在 B站 / 抖音 / 小红书 / 视频号 之间轮换，主题来自选题池（底池 + Skill 扩张）；已生成 ' + generated + ' 天 · 已发布 ' + done + ' 天。当天生成后会交给能力服务自动填入并发布：B站可直接自动点发布；抖音 / 小红书 / 视频号要先选视频或图片，状态记「待确认」；发布页跳到登录时状态记「发布失败」，登录后点「重试发布」。</p></div></div>';
   }
 
   var poolFilter = 'all';
@@ -997,9 +1062,14 @@
       persistPack(pack);
       if (planId) Store.markPlanGenerated(planId, pack);
       refresh();
-      if (planId && !/AI 生成失败|连接失败/.test(msg)) {
-        var node = $('#contentPack');
-        if (node) node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (planId) {
+        var row = Store.planRow(planId);
+        if (row && !/AI 生成失败|连接失败/.test(msg)) {
+          var node = $('#contentPack');
+          if (node) node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          publishPlanRow(row, pack, msg, false);
+          return;
+        }
       }
       toast(msg, type);
     }
@@ -1047,6 +1117,28 @@
     if (!row) return;
     syncPlanToForm(row);
     generatePack(row.id);
+  };
+
+  CD.actions['plan-publish'] = function (el) {
+    var row = Store.planRow(el.getAttribute('data-plan'));
+    if (!row) return;
+    var pack = (Store.state.content.drafts || []).find(function (d) { return d && d.id === row.packId; });
+    if (!pack) {
+      syncPlanToForm(row);
+      pack = buildPack(contentInput);
+      persistPack(pack);
+      Store.markPlanGenerated(row.id, pack);
+      refresh();
+    }
+    if (row.date !== today() && !window.confirm('这条内容排在 ' + row.date + '（不是今天），现在发布吗？')) return;
+    publishPlanRow(row, pack, '', true);
+  };
+
+  CD.actions['plan-mark'] = function (el) {
+    var x = Store.markContentPublished(el.getAttribute('data-id'));
+    if (!x) { toast('台账里没有这条记录', 'err'); return; }
+    refresh();
+    toast('已确认发布并回写计划 · ' + ((Seed.platforms[x.platform] || {}).name || x.platform));
   };
 
   CD.actions['plan-shuffle'] = function (el) {

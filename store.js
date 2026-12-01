@@ -799,15 +799,35 @@
       if (row && row.fingerprint) this.setPoolStatus(row.fingerprint, 'used');
     },
 
-    planStatus: function (r) {
-      if (!r) return 'planned';
+    planLedger: function (r) {
+      if (!r) return [];
       var topic = String(r.topic || '').toLowerCase();
-      var hit = arr(this.state.content.ledger).filter(function (x) {
+      return arr(this.state.content.ledger).filter(function (x) {
         return x.date === r.date && x.platform === r.platform && String(x.topic || '').toLowerCase() === topic;
       });
+    },
+
+    planStatus: function (r) {
+      if (!r) return 'planned';
+      var hit = this.planLedger(r);
       if (hit.some(function (x) { return x.status === 'published'; })) return 'published';
       if (hit.some(function (x) { return x.status === 'assisted'; })) return 'assisted';
+      if (hit.some(function (x) { return x.status === 'failed'; })) return 'failed';
       return r.generatedAt ? 'generated' : 'planned';
+    },
+
+    /* 把能力服务 /publish 的返回翻译成台账状态（每日计划生成后自动发布用）。
+       只在真的填入成功时记为已发布/待确认，其余一律 failed 并写清缺什么，不假装发布成功。 */
+    planPublishOutcome: function (res, platform) {
+      var r = res || {};
+      var name = (root.CloudDeskSeed.platforms[platform] || {}).name || platform;
+      var verified = r.verified || {};
+      var needsLogin = /login|passport|signin/i.test(String(verified.url || ''));
+      if (needsLogin) return { status: 'failed', note: '发布页跳到了登录：先在服务端 Chrome 登录 ' + name + '，再点「重试发布」' };
+      if (!r.ok || !r.filled) return { status: 'failed', note: r.message || (name + ' 发布页没有填入成功') };
+      if (r.needsMedia) return { status: 'assisted', note: '已打开发布页并填入标题/正文；' + name + '要求先选视频或图片，补齐后在平台点发布' };
+      if (verified.clicked) return { status: 'published', note: '自动发布：已填入并点击发布，请回平台确认' };
+      return { status: 'assisted', note: '已填入标题与正文；平台未确认自动点击，请在打开的页面点发布' };
     },
 
     publishedContent: function (dedupeKey) {
@@ -824,9 +844,10 @@
       }
       var status = o.status === 'assisted' ? 'assisted' : o.status === 'failed' ? 'failed' : 'published';
       var mode = o.mode === 'bridge' ? 'bridge' : 'simulated';
+      var date = /^\d{4}-\d{2}-\d{2}$/.test(String(o.date || '')) ? String(o.date) : E.todayISO();
       var entry = {
         id: uid('ct'),
-        date: E.todayISO(),
+        date: date,
         platform: o.platform,
         topic: o.topic,
         title: o.title,
