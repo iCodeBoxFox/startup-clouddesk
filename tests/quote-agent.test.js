@@ -206,14 +206,16 @@ const root = path.join(__dirname, '..');
   });
 
   test('知识库缺价 / 缺数量 / 未映射 一律进待核价，不编价格', () => {
+    /* 注意：cos 在知识库里是有价的（0.118 元/GB/月），不能拿它当「缺价」样本；
+       这里用一个知识库确实没有的 key，保留「缺价不编价格」的测试意图。 */
     const req = {
       region: '北京', term: 'year',
       items: [
-        { itemId: 'L1', name: '对象存储', spec: '100 GB/月', quantity: 100, unit: 'GB/月' },
+        { itemId: 'L1', name: '归档存储', spec: '100 GB/月', quantity: 100, unit: 'GB/月' },
         { itemId: 'L2', name: 'MQTT Broker', spec: '自建', quantity: 1, unit: '个' },
         { itemId: 'L3', name: '对象存储（无数量）', spec: '100 GB', quantity: null, unit: 'GB' }
       ],
-      mapping: [{ itemId: 'L1', key: 'cos', reason: '' }, { itemId: 'L2', key: null, reason: '知识库没有 MQTT' }, { itemId: 'L3', key: 'cos', reason: '' }]
+      mapping: [{ itemId: 'L1', key: 'cos-archive', reason: '知识库没有归档存储' }, { itemId: 'L2', key: null, reason: '知识库没有 MQTT' }, { itemId: 'L3', key: 'cos', reason: '' }]
     };
     const priced = core.priceRequirement(req, kb, {});
     assert.strictEqual(priced.lines.length, 0, '不该有任何已核价行');

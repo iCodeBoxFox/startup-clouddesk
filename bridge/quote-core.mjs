@@ -1,11 +1,13 @@
 /* CloudDesk · AI 报价执行（服务端纯函数）
  *
  * 数据流：客户诉求文本 → 大模型按 Skill（prompts/quote.md）拆解需求并映射知识库 key
- *        → 这里把每一行按知识库价格算钱 → 汇总成本、按目标/底线净利率反推成交价。
+ *        → 服务端算价 API 按 itemId 返回官方价（未配置时回退知识库）
+ *        → 这里逐行算钱 → 汇总成本、按目标/底线净利率反推成交价。
  *
  * 原则：
- * - 价格只来自知识库（kb-cvm-prices.json / kb-services.json），模型不参与算钱；
- * - 知识库没有的物料一律标「待核价」，不猜价格；
+ * - 配置了算价 API 时，官网价以 officialPrices 为准，逐行标记 priceSource='api'；
+ * - 未配置算价 API 时，才用知识库（kb-cvm-prices.json / kb-services.json）兜底，标记 priceSource='kb'；
+ * - 两者都没有的物料一律标「待核价」，不猜价格；
  * - 净利率口径与 engine.js 保持一致（tests/quote-agent.test.js 交叉校验）。
  */
 import fs from 'node:fs';
@@ -222,6 +224,7 @@ export function priceRequirement(requirement, kb, opts) {
   opts = opts || {};
   const rebate = rate(opts.rebate, 0.35);
   const targetPoints = rate(opts.targetPoints, 0.2);
+  const officialPrices = opts.officialPrices || {};
   const term = TERM_MONTHS[requirement && requirement.term] ? requirement.term : 'year';
   const region = (requirement && requirement.region) || (kb.services && kb.services.defaultRegion) || '北京';
   const items = (requirement && Array.isArray(requirement.items)) ? requirement.items : [];
@@ -232,25 +235,54 @@ export function priceRequirement(requirement, kb, opts) {
   const lines = [];
   const unpriced = [];
 
+  /* 算价 API 返回的官方价（按 itemId）。没有 officialAmount 的不算覆盖。 */
+  function apiPrice(itemId) {
+    const p = officialPrices[itemId];
+    if (!p || p.officialAmount == null) return null;
+    const amount = Number(p.officialAmount);
+    if (!Number.isFinite(amount) || amount < 0) return null;
+    return p;
+  }
+
   function pushLine(base, key, skuName, skuSpec, officialUnit, officialAmount, unitBasis, src, extra) {
-    const official = round2(officialAmount);
+    const override = apiPrice(base.itemId);
+    const hasApi = !!override;
+    const official = round2(hasApi ? Number(override.officialAmount) : officialAmount);
     const qty = Number(base.qty) || 0;
     const rebateAmt = round2(official * rebate);
     const cost = round2(official - rebateAmt);
     const markup = round2(official * targetPoints);
     const our = round2(cost + markup);
     const profit = round2(our - cost);
-    /* 原价：知识库能拆出官网标准价时（CVM 标准月价 × 周期）按原价计；
-       拆不出的物料原价 = 官方价，折扣记为 0（页面显示 —，不推算折扣） */
-    const hasList = !!(extra && Number(extra.listUnit) > 0);
-    const listUnit = round2(hasList ? Number(extra.listUnit) : (qty > 0 ? official / qty : official));
-    const listAmount = round2(hasList ? listUnit * qty : official);
+    /* 原价口径：
+       - API 价优先：API 给了 listAmount 就用它；没给就按官方价计、折扣 0，不用知识库原价去猜；
+       - 回退知识库时：能拆出官网标准价（CVM 标准月价 × 周期）就按原价计，拆不出原价 = 官方价。 */
+    let listUnit, listAmount;
+    if (hasApi) {
+      if (override.listAmount != null && Number(override.listAmount) > 0) {
+        listAmount = round2(Number(override.listAmount));
+        listUnit = qty > 0 ? round2(listAmount / qty) : listAmount;
+      } else {
+        listAmount = official;
+        listUnit = qty > 0 ? round2(official / qty) : official;
+      }
+    } else {
+      const hasList = !!(extra && Number(extra.listUnit) > 0);
+      listUnit = hasList ? round2(Number(extra.listUnit)) : (qty > 0 ? round2(official / qty) : official);
+      listAmount = hasList ? round2(listUnit * qty) : official;
+    }
     const officialDiscount = listAmount > official + 0.005 ? round4(official / listAmount) : 0;
+    const sourceUrl = hasApi ? (override.sourceUrl || '') : ((src && src.url) || '');
+    const sourceTitle = hasApi ? (override.sourceTitle || '腾讯云算价接口') : ((src && src.title) || skuName);
+    const sourceLocator = hasApi ? (override.sourceLocator || '腾讯云算价 API') : ((src && src.locator) || '');
+    const capturedAt = hasApi
+      ? (override.capturedAt || new Date().toISOString().slice(0, 10))
+      : ((src && src.capturedAt) || '');
     const line = Object.assign({}, base, {
       key,
       skuName,
       skuSpec,
-      officialUnit: round2(officialUnit),
+      officialUnit: hasApi && qty > 0 ? round2(official / qty) : round2(officialUnit),
       unitBasis,
       annualPerQty: qty > 0 ? round2(official / qty) : 0,
       qty,
@@ -264,10 +296,11 @@ export function priceRequirement(requirement, kb, opts) {
       profitPoints: targetPoints,
       marginOnDeal: our > 0 ? profit / our : 0,
       customerDiscount: official > 0 ? (official - our) / official : 0,
-      sourceUrl: (src && src.url) || '',
-      sourceTitle: (src && src.title) || skuName,
-      sourceLocator: (src && src.locator) || '',
-      capturedAt: (src && src.capturedAt) || '',
+      sourceUrl,
+      sourceTitle,
+      sourceLocator,
+      capturedAt,
+      priceSource: hasApi ? 'api' : 'kb',
       parts: [{ itemId: base.itemId, name: base.name, spec: base.spec, qty: qty }],
       status: 'quoted'
     }, extra || {});
@@ -275,7 +308,29 @@ export function priceRequirement(requirement, kb, opts) {
     line.listUnit = listUnit;
     line.listAmount = listAmount;
     line.officialDiscount = officialDiscount;
+    line.priceSource = hasApi ? 'api' : 'kb';
     lines.push(line);
+  }
+
+  /* 知识库匹配不到、但算价 API 已给出官方价时，仍按 API 价成行（API 优先，KB 只兜底） */
+  function pushApiFallback(base, key, why) {
+    const api = apiPrice(base.itemId);
+    if (!api) return false;
+    const qty = Number(base.qty) || 0;
+    const unit = String(base.unit || '项');
+    const termLabel = TERM_LABEL[term] || term;
+    pushLine(
+      Object.assign({}, base, { unit }),
+      key,
+      base.name || key,
+      (base.spec ? base.spec + ' · ' : '') + '官方算价 API',
+      qty > 0 ? Number(api.officialAmount) / qty : Number(api.officialAmount),
+      Number(api.officialAmount),
+      '元/' + unit + '/' + termLabel,
+      { url: api.sourceUrl || '', title: api.sourceTitle || '腾讯云算价接口', locator: api.sourceLocator || '腾讯云算价 API', capturedAt: api.capturedAt || '' },
+      { groupKey: 'api|' + key + '|' + (base.spec || base.name || base.itemId), priceNote: why || '知识库未匹配，价格来自算价 API' }
+    );
+    return true;
   }
 
   /* 同一资源买了多次（同一机型/同一云硬盘 SKU）合并成一行，数量相加，保留原始行做明细 */
@@ -283,16 +338,21 @@ export function priceRequirement(requirement, kb, opts) {
     const byKey = new Map();
     const out = [];
     lines.forEach((l) => {
-      const k = l.groupKey;
+      /* API 行和 KB 行不合并，避免把不同价格来源混成一行 */
+      const k = l.groupKey + '|' + (l.priceSource || 'kb');
       const hit = byKey.get(k);
       if (!hit) { byKey.set(k, l); out.push(l); return; }
       hit.qty = round2(hit.qty + l.qty);
+      /* 金额直接相加，保留算价 API 返回的总价精度（避免 10000/3*3 这类尾差） */
+      hit.officialAmount = round2(Number(hit.officialAmount) + Number(l.officialAmount));
+      hit.listAmount = round2((Number(hit.listAmount) || 0) + (Number(l.listAmount) || 0));
       hit.parts = hit.parts.concat(l.parts);
       hit.itemIds = (hit.itemIds || [hit.itemId]).concat(l.itemId);
       hit.note = (hit.note ? hit.note + '；' : '') + (l.note || '');
     });
     out.forEach((l) => {
-      l.officialAmount = round2(l.annualPerQty * l.qty);
+      l.officialAmount = round2(Number(l.officialAmount) || 0);
+      l.annualPerQty = l.qty > 0 ? round2(l.officialAmount / l.qty) : 0;
       l.rebateAmount = round2(l.officialAmount * rebate);
       l.costAmount = round2(l.officialAmount - l.rebateAmount);
       l.markupAmount = round2(l.officialAmount * targetPoints);
@@ -301,9 +361,11 @@ export function priceRequirement(requirement, kb, opts) {
       l.profitAmount = round2(l.ourAmount - l.costAmount);
       l.marginOnDeal = l.ourAmount > 0 ? l.profitAmount / l.ourAmount : 0;
       l.customerDiscount = l.officialAmount > 0 ? (l.officialAmount - l.ourAmount) / l.officialAmount : 0;
-      l.listAmount = round2((Number(l.listUnit) || 0) * l.qty);
+      l.listAmount = round2(Number(l.listAmount) || 0);
+      l.listUnit = l.qty > 0 ? round2(l.listAmount / l.qty) : l.listAmount;
       l.officialDiscount = l.listAmount > l.officialAmount + 0.005 ? round4(l.officialAmount / l.listAmount) : 0;
       if (l.parts.length > 1) {
+        l.officialUnit = l.annualPerQty;
         l.name = l.parts.map((p) => p.name).join(' / ');
         l.spec = l.parts.map((p) => (p.qty ? p.qty + ' ' + l.unit : '') + ' · ' + (p.spec || '')).join('；');
       }
@@ -330,10 +392,16 @@ export function priceRequirement(requirement, kb, opts) {
     if (qty == null || qty <= 0) { unpriced.push(Object.assign({}, base, { key, reason: '客户未给数量，需确认后再报' })); return; }
 
     if (key === 'cvm') {
+      const fallbackBase = payg ? Object.assign({}, base, { qty: 1, unit: '台', billing: 'payg' }) : base;
       const cpuMem = normalizeCpuMem(item.spec + ' ' + item.name);
-      if (!cpuMem) { unpriced.push(Object.assign({}, base, { key, reason: '没识别到核数/内存，需确认机型' })); return; }
+      if (!cpuMem) {
+        if (pushApiFallback(fallbackBase, key, '知识库没识别到核数/内存，价格来自算价 API')) return;
+        unpriced.push(Object.assign({}, base, { key, reason: '没识别到核数/内存，需确认机型' }));
+        return;
+      }
       const hit = resolveCvmRow(kb.cvm, region, cpuMem, term);
       if (!hit) {
+        if (pushApiFallback(fallbackBase, key, '知识库价目表没有该地域/规格，价格来自算价 API')) return;
         unpriced.push(Object.assign({}, base, { key, reason: '官方价目表里没有「' + region + ' · ' + cpuMem + ' · ' + (TERM_LABEL[term] || term) + '」的价格' }));
         return;
       }
@@ -365,9 +433,17 @@ export function priceRequirement(requirement, kb, opts) {
     }
 
     const sku = services.filter((s) => s.key === key)[0];
-    if (!sku) { unpriced.push(Object.assign({}, base, { key, reason: '知识库里没有这个物料（key=' + key + '）' })); return; }
+    if (!sku) {
+      if (pushApiFallback(payg ? Object.assign({}, base, { qty: 1, unit: '套', billing: 'payg' }) : base, key, '知识库里没有这个物料，价格来自算价 API')) return;
+      unpriced.push(Object.assign({}, base, { key, reason: '知识库里没有这个物料（key=' + key + '）' }));
+      return;
+    }
     if (payg) {
-      if (sku.paygPrice == null) { unpriced.push(Object.assign({}, base, { key, reason: '这个物料没有按量价（只支持包年包月）' })); return; }
+      if (sku.paygPrice == null) {
+        if (pushApiFallback(Object.assign({}, base, { qty: 1, unit: '套', billing: 'payg' }), key, '知识库没有按量价，价格来自算价 API')) return;
+        unpriced.push(Object.assign({}, base, { key, reason: '这个物料没有按量价（只支持包年包月）' }));
+        return;
+      }
       pushLine(Object.assign({}, base, { qty: 1, unit: '套', billing: 'payg' }), key, sku.name,
         (sku.spec || '') + ' · 按量', sku.paygPrice, sku.paygPrice * PAYG_HOURS * 12, '元/套/小时',
         { url: sku.sourceUrl || '', title: sku.sourceTitle || sku.name, locator: (sku.paygNote || '') + '；按 730 小时/月 × 12 个月预估', capturedAt: sku.capturedAt || '' },
@@ -378,7 +454,11 @@ export function priceRequirement(requirement, kb, opts) {
     let annual = null, matched = null, monthly = null, basis = '元/' + (sku.unit || '');
     if (sku.pricingModel === 'tiered') {
       const cap3 = capacityQty(item, sku);
-      if (!cap3.ok) { unpriced.push(Object.assign({}, base, { key, reason: cap3.reason })); return; }
+      if (!cap3.ok) {
+        if (pushApiFallback(base, key, '知识库无法把数量换算成阶梯计价单位，价格来自算价 API')) return;
+        unpriced.push(Object.assign({}, base, { key, reason: cap3.reason }));
+        return;
+      }
       const gb = cap3.qty || 0;
       monthly = tieredAmount(gb, sku.tiers);
       annual = monthly * 12;
@@ -388,18 +468,27 @@ export function priceRequirement(requirement, kb, opts) {
     } else if (sku.pricingModel === 'spec-table' || sku.pricingModel === 'per-gb') {
       const want = parseSpec(item.spec + ' ' + item.name + ' ' + (item.note || ''));
       if (!want.memGB && !want.cpu) {
+        if (pushApiFallback(base, key, '知识库没识别到内存/核数规格，价格来自算价 API')) return;
         unpriced.push(Object.assign({}, base, { key, reason: '没识别到内存/核数规格，没法按规格表计价' }));
         return;
       }
       if (sku.pricingModel === 'spec-table') {
         matched = pickSpec(sku.specs, want);
-        if (!matched) { unpriced.push(Object.assign({}, base, { key, reason: '规格表里没有可匹配的规格' })); return; }
+        if (!matched) {
+          if (pushApiFallback(base, key, '知识库规格表没有可匹配规格，价格来自算价 API')) return;
+          unpriced.push(Object.assign({}, base, { key, reason: '规格表里没有可匹配的规格' }));
+          return;
+        }
         monthly = matched.priceMonth + (want.storageGB || 0) * (sku.storagePricePerGBMonth || 0);
         annual = monthly * 12 * (sku.yearDiscount || 1);
       } else {
         // 按容量/用量计价的 SKU：先用 capacityQty 把「日/年」统一换算成月，再乘单价
         const cap2 = /^(GB|GiB)/i.test(sku.unit || '') ? capacityQty(item, sku) : { ok: true, qty: want.memGB || 1 };
-        if (!cap2.ok) { unpriced.push(Object.assign({}, base, { key, reason: cap2.reason })); return; }
+        if (!cap2.ok) {
+          if (pushApiFallback(base, key, '知识库无法把数量换算成计价单位，价格来自算价 API')) return;
+          unpriced.push(Object.assign({}, base, { key, reason: cap2.reason }));
+          return;
+        }
         const gb = cap2.qty || want.memGB || 1;
         matched = { memGB: gb };
         monthly = gb * sku.pricePerGBMonth * (sku.nodes || 1);
@@ -409,10 +498,15 @@ export function priceRequirement(requirement, kb, opts) {
       cap = { ok: true, qty: 1 };
     } else {
       cap = capacityQty(item, sku);
-      if (!cap.ok) { unpriced.push(Object.assign({}, base, { key, reason: cap.reason })); return; }
+      if (!cap.ok) {
+        if (pushApiFallback(base, key, '知识库无法把数量换算成计价单位，价格来自算价 API')) return;
+        unpriced.push(Object.assign({}, base, { key, reason: cap.reason }));
+        return;
+      }
       annual = serviceAnnual(sku, cap.qty);
     }
     if (annual == null) {
+      if (pushApiFallback(base, key, (sku.note || '知识库官方价缺项') + '，价格来自算价 API')) return;
       unpriced.push(Object.assign({}, base, { key, reason: (sku.note || '官方价缺项') + '，需人工核价' }));
       return;
     }

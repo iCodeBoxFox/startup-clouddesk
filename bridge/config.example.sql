@@ -10,6 +10,11 @@ insert or replace into config(key, value) values
   ('LLM_BASE_URL', 'https://api.deepseek.com/v1'),
   ('LLM_API_KEY', 'sk-请替换为真实密钥'),
   ('LLM_MODEL', 'deepseek-chat'),
+  -- 腾讯云算价 API：配置后报价官网价走 API；不配置则回退知识库并在响应里标 pricingSource=kb。
+  -- 密钥只写服务器上的 config.db（600），不提交仓库、不返回前端。
+  ('TENCENT_PRICE_API_URL', 'https://price-api.example.com/v1/price'),
+  ('TENCENT_PRICE_API_KEY', '请替换为算价 API 密钥'),
+  ('TENCENT_PRICE_TIMEOUT_MS', '20000'),
   ('ALLOW_ORIGINS', 'http://101.200.189.184,http://127.0.0.1:4173,http://localhost:4173,https://icodeboxfox.github.io,null'),
   ('DAILY_GENERATE_MAX', '200'),
   ('BRIDGE_TOKEN', ''),

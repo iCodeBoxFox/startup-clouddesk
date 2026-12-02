@@ -357,6 +357,8 @@
         params: params, result: result,
         tiers: Array.isArray(pricing.tiers) ? pricing.tiers : [],
         lines: lines, unpriced: unpriced,
+        pricingSource: String(pricing.pricingSource || ''),
+        pricingSourceLabel: String(pricing.pricingSourceLabel || ''),
         showInternal: !!o.showInternal,
         gate: { reasons: reasons, required: status === 'pending', checkedAt: nowStamp() },
         approval: status === 'locked'

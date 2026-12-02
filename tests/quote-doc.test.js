@@ -28,6 +28,15 @@ function test(name, fn) {
   catch (err) { failures.push({ name, message: err.message }); console.log('FAIL  ' + name + '\n      ' + err.message); }
 }
 
+/* 从源码里切出一个函数/动作的完整函数体，用于“客户版不得出现内部字段”的守卫测试 */
+function sourceSlice(src, startMarker, endMarker) {
+  const start = src.indexOf(startMarker);
+  assert.ok(start >= 0, '源码里找不到：' + startMarker);
+  const end = src.indexOf(endMarker, start + startMarker.length);
+  assert.ok(end > start, '源码里找不到结束标记：' + endMarker);
+  return src.slice(start, end);
+}
+
 Store.loadDemo();
 // 与线上默认规则一致（报价引擎默认参数）
 Object.assign(Store.state.settings, {
@@ -148,6 +157,49 @@ test('源码守卫：客户版报价单用 docTiers，且金额拼接不再多�
   const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   assert.ok(src.indexOf('E.docTiers(q)') >= 0, '报价单应改用 E.docTiers');
   assert.ok(!/'\s*\+\s*\+\s*fmtMoney/.test(src), '金额前多了个一元加号，会把金额拼成 NaN');
+});
+
+test('源码守卫：客户版 quoteDocHTML 永远不出现内部字段/内部字样', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const body = sourceSlice(src, 'function quoteDocHTML(q)', '\n  function openQuoteModal');
+  const forbidden = [
+    'rebateAmount', 'markupAmount', 'profitAmount', 'profitPoints', 'costAmount', 'netProfit',
+    '渠道返点', '我方加点', '毛利', '净收入', '成本', 'showInternal'
+  ];
+  forbidden.forEach((token) => {
+    assert.ok(body.indexOf(token) < 0, '客户版报价单函数体出现了内部字段/字样：' + token);
+  });
+});
+
+test('源码守卫：客户版写清官网价来源，区分算价 API 与知识库快照', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const body = sourceSlice(src, 'function quoteDocHTML(q)', '\n  function openQuoteModal');
+  assert.ok(body.indexOf('priceSourceLabel') >= 0, '客户版未按来源标注官网价');
+  assert.ok(body.indexOf('腾讯云算价 API') >= 0, '客户版缺少算价 API 来源文案');
+  assert.ok(body.indexOf('知识库快照（非实时官网价）') >= 0, '客户版缺少知识库快照来源文案');
+  assert.ok(body.indexOf('官网价来源：') >= 0, '客户版缺少官网价来源说明');
+});
+
+test('源码守卫：客户版报价单仍保留官网价/本单报价/合计/有效期/付款', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const body = sourceSlice(src, 'function quoteDocHTML(q)', '\n  function openQuoteModal');
+  ['官网价', '本单报价', '合计', '有效期', '付款'].forEach((token) => {
+    assert.ok(body.indexOf(token) >= 0, '客户版报价单缺少对客必要信息：' + token);
+  });
+});
+
+test('源码守卫：AI 报价表单不再提供“报价单带赚点与来源（内部版）”开关', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  assert.ok(src.indexOf('aiInternal') < 0, '不应再有 aiInternal 复选框');
+  assert.ok(src.indexOf('报价单带赚点与来源') < 0, '不应再出现内部版报价单开关文案');
+  assert.ok(src.indexOf('showInternal') < 0, 'app.js 不应再用 showInternal 影响客户端输出');
+});
+
+test('源码守卫：app-views 的 12 章续费报告明确是内部报告，不冒充客户版报价单', () => {
+  const views = fs.readFileSync(path.join(__dirname, '..', 'app-views.js'), 'utf8');
+  assert.ok(views.indexOf('本报告仅供内部续费决策，不构成对客户的正式报价') >= 0, '12 章报告缺少“仅供内部”声明');
+  assert.ok(views.indexOf('报告里的成本、返佣和净收入只用于内部决策') >= 0, '12 章报告缺少内部使用提示');
+  assert.ok(views.indexOf('quoteDocHTML') < 0, '客户版报价单函数不应出现在 app-views 里，避免出现第二套客户打印模板');
 });
 
 console.log('\n结果：' + passed + ' 通过，' + failures.length + ' 失败\n');

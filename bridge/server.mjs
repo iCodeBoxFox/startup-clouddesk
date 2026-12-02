@@ -15,6 +15,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadKb, buildCatalog, normalizeDecomposition, priceRequirement, planPricing } from './quote-core.mjs';
+import { quoteOfficial, priceApiConfigured, priceApiInfo, requiredPriceItems, missingPriceItems } from './price-api.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4318);
@@ -448,6 +449,13 @@ async function quoteWithAI(input) {
   const rebate = clampNum(input.rebate, 0, 0.99, 0.35);
   const targetPoints = clampNum(input.targetPoints, 0, 0.99, 0.2);
   const minPoints = clampNum(input.minPoints, 0, 0.99, 0.1);
+  if (minPoints > targetPoints + 1e-9) {
+    const pct = (x) => Math.round(x * 1000) / 10;
+    const e = new Error('底线赚点（' + pct(minPoints) + '%）不能高于目标赚点（' + pct(targetPoints) + '%）');
+    e.code = 'INVALID_MARGIN_RANGE';
+    e.details = { minPoints, targetPoints };
+    throw e;
+  }
   const region = String(input.region || '北京').slice(0, 20);
   const term = ['month', 'year', 'y3', 'y5'].includes(input.term) ? input.term : 'year';
   const kb = quoteKb();
@@ -490,10 +498,54 @@ async function quoteWithAI(input) {
     e.code = 'NO_ITEMS';
     throw e;
   }
-  const priced = priceRequirement(requirement, kb, { rebate, targetPoints });
+  /* 官网价主链路：配置了算价 API 就必须由 API 逐行给出官方价；
+     缺行/失败直接报错，不拿知识库价格冒充官网价。未配置时才允许 KB 兜底并带 warning。 */
+  const apiConfigured = priceApiConfigured();
+  let officialResult = null;
+  let pricingSource = 'kb';
+  const pricingWarnings = [];
+  if (apiConfigured) {
+    pricingSource = 'api';
+    const needPrice = requiredPriceItems(requirement);
+    if (needPrice.length) {
+      officialResult = await quoteOfficial(requirement);
+      if (!officialResult.ok) {
+        const e = new Error('算价 API 调用失败：' + (officialResult.reason || '未知错误'));
+        e.code = 'PRICE_API_FAILED';
+        e.details = { reason: officialResult.reason || '', status: officialResult.status || null, pricingSource };
+        throw e;
+      }
+      const missing = missingPriceItems(requirement, officialResult.items);
+      if (missing.length) {
+        const list = missing.map((m) => m.itemId + (m.name ? ' ' + m.name : '') + (m.key ? '（' + m.key + '）' : '')).join('、');
+        const e = new Error('算价 API 缺 ' + missing.length + ' 行官方价：' + list);
+        e.code = 'PRICE_API_INCOMPLETE';
+        e.details = { missing, pricingSource };
+        throw e;
+      }
+    }
+  } else {
+    pricingWarnings.push('未配置腾讯云算价 API（TENCENT_PRICE_API_URL / TENCENT_PRICE_API_KEY），官网价已回退知识库快照，不是实时官网价，不能对客声称官网价');
+  }
+  const priced = priceRequirement(requirement, kb, {
+    rebate,
+    targetPoints,
+    officialPrices: officialResult && officialResult.ok ? officialResult.items : {}
+  });
   const pricing = planPricing(priced.totals, { rebate, targetPoints, minPoints });
+  pricing.pricingSource = pricingSource;
+  let warnings = (pricing.warnings || []).concat(pricingWarnings);
+  const kbPricedLines = priced.lines.filter((l) => l.priceSource !== 'api');
+  if (pricingSource === 'api' && kbPricedLines.length) {
+    warnings = warnings.concat('有 ' + kbPricedLines.length + ' 行未能用算价 API 覆盖，已回退知识库兜底');
+  }
+  pricing.warnings = warnings;
   return {
     ok: true,
+    pricingSource,
+    pricingSourceLabel: pricingSource === 'api' ? '腾讯云算价 API' : '知识库快照（非实时官网价）',
+    warnings,
+    priceApi: priceApiInfo(),
     requirement,
     lines: priced.lines,
     unpriced: priced.unpriced,
@@ -503,7 +555,8 @@ async function quoteWithAI(input) {
       capturedAt: kb.capturedAt,
       serviceSkus: (kb.services.items || []).length,
       cvmRegions: kb.cvm && kb.cvm.regions ? kb.cvm.regions.length : 0,
-      issues: kb.issues
+      issues: kb.issues,
+      pricingSource
     },
     model: LLM.model,
     usage: envelope.usage || null,
@@ -1152,6 +1205,8 @@ const server = http.createServer(async (req, res) => {
         topics: { sources: ['IT之家 RSS', '钛媒体 RSS', 'Hacker News Algolia'], cacheTtlSec: TOPIC_TTL / 1000, pool: poolStats() },
         limits: { generatePerMin: 8, topicsPerMin: 40, publishPerMin: 5, dailyGenerateMax: DAILY_GENERATE_MAX, dailyGenerateUsed: genDay.n, allowedOrigins: ALLOWED_ORIGINS },
         auth: { tokenRequired: !!BRIDGE_TOKEN },
+        priceApi: priceApiInfo(),
+        quote: { pricingSource: priceApiConfigured() ? 'api' : 'kb-fallback' },
         kb: (() => { const kb = quoteKb(); return { capturedAt: kb.capturedAt, serviceSkus: (kb.services.items || []).length, cvm: !!(kb.cvm && kb.cvm.regions), issues: kb.issues }; })()
       });
       return;
@@ -1245,8 +1300,17 @@ document.getElementById('publish').addEventListener('click', function(){
         json(res, 200, await quoteWithAI(body));
       } catch (e) {
         const code = e.code || 'LLM_FAILED';
-        const status = code === 'LLM_NOT_CONFIGURED' ? 503 : (code === 'MISSING_TEXT' || code === 'NO_ITEMS' ? 422 : 502);
-        json(res, status, { ok: false, code, message: e.message, fallback: 'local' });
+        const badRequest = code === 'MISSING_TEXT' || code === 'NO_ITEMS' || code === 'INVALID_MARGIN_RANGE';
+        const status = code === 'LLM_NOT_CONFIGURED' ? 503 : (badRequest ? 422 : 502);
+        const payload = { ok: false, code, message: e.message, fallback: 'local' };
+        if (e.details) {
+          payload.details = e.details;
+          if (e.details.missing) payload.missing = e.details.missing;
+          if (e.details.pricingSource) payload.pricingSource = e.details.pricingSource;
+          if (e.details.minPoints != null) payload.minPoints = e.details.minPoints;
+          if (e.details.targetPoints != null) payload.targetPoints = e.details.targetPoints;
+        }
+        json(res, status, payload);
       }
       return;
     }
@@ -1294,6 +1358,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('CloudDesk bridge 已启动: http://127.0.0.1:' + PORT);
   console.log('  健康检查: /health   选题: /topics?q=腾讯云   生成: POST /generate   发布: POST /publish');
   console.log('  LLM: ' + (LLM.configured ? LLM.model + ' @ ' + safeHost(LLM.baseUrl) : '未配置（设置 LLM_BASE_URL / LLM_API_KEY）'));
+  console.log('  算价 API: ' + (priceApiConfigured() ? '已配置 @ ' + priceApiInfo().host : '未配置（回退知识库，响应会带 pricingSource=kb）'));
   console.log('  Chrome: ' + (chromeBinary() || '未找到（设置 CHROME_PATH）') + ' · 自动发布: ' + (PUBLISH_AUTO ? '开' : '关'));
   if (!BRIDGE_TOKEN) console.log('  提示: 只监听 127.0.0.1；如需经隧道暴露，请设置 BRIDGE_TOKEN');
 });

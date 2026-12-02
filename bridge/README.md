@@ -13,15 +13,16 @@
 
 # CloudDesk 本机能力服务
 
-静态工作台负责报价、续费、台账和界面；这个服务负责三件浏览器做不了的事：
+静态工作台负责报价、续费、台账和界面；这个服务负责浏览器做不了的事：
 
 | 能力 | 实现 | 没有服务时 |
 |---|---|---|
+| 报价算价 | `/quote` 拆需求后调用腾讯云算价 API 逐行取官方价；未配置 API 才回退知识库并标 `pricingSource=kb` | 只能手工测算，官网价不保证 |
 | 选题抓取 | 服务端抓 IT之家 RSS、钛媒体 RSS、Hacker News Algolia，按关键词与行业词排序 | 用内置示例选题，明确标注「非实时」 |
 | 大模型生成 | 调用任意 OpenAI 兼容接口，密钥只在服务端环境变量 | 用内置模板生成，明确标注「模板生成」 |
 | 真实平台发布 | 启动本机 Chrome 打开发布页，自动填入标题/正文；可选自动点击 | 记一条「模拟发布」台账，不冒充真实发布 |
 
-浏览器静态页不能安全保存 API Key，也不能替用户登录 B站/小红书/抖音/视频号。把这三件事放到本机服务，工作台通过 `http://127.0.0.1:4318` 调它。
+浏览器静态页不能安全保存 API Key，也不能替用户登录 B站/小红书/抖音/视频号。把这些能力放到本机服务，工作台通过 `http://127.0.0.1:4318` 调它。
 
 ## 启动
 
@@ -52,6 +53,108 @@ node bridge/server.mjs
 ```bash
 node /Users/zhangzhimin/.agents/skills/prompt-standard/scripts/lint-prompt.mjs bridge/prompts/content.md
 ```
+
+## 腾讯云算价 API（官网价主链路）
+
+报价的「官网价」只认腾讯云算价 API，不再用浏览器模拟点击价格计算器。`/quote` 的流程是：
+
+1. 大模型按 `prompts/quote.md` 把客户诉求拆成资源行，并映射到 catalog / 官方资源（模型不取价）。
+2. 服务端把资源行 POST 给算价 API，按返回的 `itemId` 取 `officialAmount`。
+3. `quote-core.mjs` 用 API 价逐行计价，行上标 `priceSource: 'api'`；原价、返点、目标赚点、底线价都由服务端算。
+
+配置算价 API 后：
+
+- API 正常但缺某几行 → 返回 502 `PRICE_API_INCOMPLETE`，`missing[]` 列出缺价行的 `itemId` / `name` / `key`，不会静默用知识库补。
+- API 请求失败 / 非 2xx / 返回不是合法 JSON / 没有可用价格 → 返回 502 `PRICE_API_FAILED`，`message` 带原因。
+- 只有未配置 API 时才回退知识库：响应带 `pricingSource: 'kb'`，`pricing.warnings` 和顶层 `warnings` 明确写「不是实时官网价」，逐行 `priceSource: 'kb'`。
+- `/health` 的 `priceApi` 只返回 `configured` / `host` / `urlValid` / `keySet` / `timeoutMs` / `reason`，不返回 key，也不返回可能带查询密钥的完整 URL。
+
+### 环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `TENCENT_PRICE_API_URL` | 空 | 算价接口完整 URL，必须是 http/https |
+| `TENCENT_PRICE_API_KEY` | 空 | API Key；兼容旧名 `TENCENTCLOUD_API_KEY` |
+| `TENCENT_PRICE_TIMEOUT_MS` | `20000` | 请求超时毫秒，限制在 1000–120000 |
+
+密钥只放在服务端环境变量 / `config.db`，不要写进仓库、前端或日志。
+
+### 请求契约
+
+服务端向 `TENCENT_PRICE_API_URL` 发 `POST`，请求头同时带 `Authorization: Bearer <key>` 和 `X-API-Key: <key>`：
+
+```json
+{
+  "items": [
+    {
+      "itemId": "L1",
+      "key": "cvm",
+      "name": "ECS 工作节点",
+      "spec": "4 vCPU、8 GiB",
+      "quantity": 3,
+      "unit": "台",
+      "billing": "prepay",
+      "region": "北京",
+      "term": "year"
+    }
+  ],
+  "mapping": [{ "itemId": "L1", "key": "cvm" }],
+  "currency": "CNY"
+}
+```
+
+`itemId` 是本次需求的稳定行号（`L1`、`L2`…），服务端按它把官方价对回需求行。
+
+### 响应契约
+
+最小响应：
+
+```json
+{
+  "items": [
+    {
+      "itemId": "L1",
+      "officialAmount": 3022.86,
+      "listAmount": 4723.2,
+      "sourceUrl": "https://buy.cloud.tencent.com/price/cvm/overview",
+      "sourceTitle": "腾讯云 CVM 价格总览",
+      "capturedAt": "2026-12-02"
+    }
+  ]
+}
+```
+
+字段：
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `itemId` | 是 | 对应请求里的需求行 |
+| `officialAmount` | 是 | 该行官网折后价（总额，人民币元，含税） |
+| `listAmount` | 否 | 该行原价/标准价；不传则不推算折扣 |
+| `sourceUrl` | 否 | 官方价来源页 |
+| `sourceTitle` | 否 | 来源标题，默认「腾讯云算价接口」 |
+| `capturedAt` | 否 | 取价日期，默认服务端收到响应的日期 |
+
+兼容多种网关包装，以下都会被识别：
+
+- `{ "prices": [...] }`、`{ "result": { "items": [...] } }`、`{ "data": { "items": [...] } }`、`{ "data": [...] }`；
+- `items` 也可以是 `{ "L1": { "officialAmount": ... } }` 这种按 itemId 索引的对象；
+- `itemId` 兼容 `item_id` / `id` / `skuId` / `resourceId`；
+- 官方价兼容 `officialAmount` / `official_amount` / `officialPrice` / `price` / `amount`；原价兼容 `listAmount` / `originalAmount` / `listPrice`。
+
+响应里的每个 `itemId` 都应由算价 API 给出官方价；缺行由服务端报 `PRICE_API_INCOMPLETE`，不会用知识库价格顶替。
+
+### 本地验证
+
+用任意 JSON HTTP 服务验证即可，不需要真实腾讯云接口：
+
+```bash
+TENCENT_PRICE_API_URL=http://127.0.0.1:4399/price \
+TENCENT_PRICE_API_KEY=test-key \
+node bridge/server.mjs
+```
+
+也可以用 `node tests/price-api.test.js` 看 mock 服务下的成功 / 缺行 / HTTP 失败 / 未配置四种行为。
 
 ## 真实发布
 
@@ -86,10 +189,13 @@ node /Users/zhangzhimin/.agents/skills/prompt-standard/scripts/lint-prompt.mjs b
 | `LLM_BASE_URL` | 空 | OpenAI 兼容接口地址 |
 | `LLM_API_KEY` | 空 | 模型密钥 |
 | `LLM_MODEL` | `deepseek-chat` | 模型名 |
+| `TENCENT_PRICE_API_URL` | 空 | 腾讯云算价 API 完整 URL；配置后官网价走 API |
+| `TENCENT_PRICE_API_KEY` | 空 | 算价 API Key；兼容 `TENCENTCLOUD_API_KEY` |
+| `TENCENT_PRICE_TIMEOUT_MS` | `20000` | 算价 API 超时毫秒（1000–120000） |
 
 ## 接口
 
-- `GET /health`：LLM、Chrome、发布模式、选题源状态。
+- `GET /health`：LLM、算价 API 配置状态（不泄露 key）、Chrome、发布模式、选题源状态。
 - `GET /topics?q=腾讯云&limit=8&source=all|ithome|tmtpost|hn`：实时选题。
 - `POST /generate`：`{topic,product,audience,points,tone,news}` → 10 段母版 + 四平台内容包。
 - `POST /publish`：`{platform,title,body,tags}` → 打开真实发布页并填入内容。
