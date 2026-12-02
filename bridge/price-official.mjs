@@ -197,8 +197,8 @@ export async function officialQuote(requirement, kb, opts = {}) {
         });
         const amount = r.Price && r.Price.OrderPrice && Number(r.Price.OrderPrice.DiscountPrice);
         if (!Number.isFinite(amount)) throw new Error('CVM 返回没有 Price.OrderPrice.DiscountPrice');
-        set(cvmItem, amount, Object.assign(source('腾讯云 CVM InquiryPriceRunInstances', 'https://cloud.tencent.com/document/api/213/15726', `${hit.instanceType} · ${qty} 台 · 系统盘 ${diskGB}G`), { skuSpec: `${hit.instanceType} · ${cm.cpu}核${cm.memGB}GB · 北京 · 包年` }));
-        if (diskItem) set(diskItem, 0, Object.assign(source('腾讯云 CVM 询价（系统盘已含）', 'https://cloud.tencent.com/document/api/213/15726', `系统盘 ${diskGB}G × ${qty} 已含在 CVM 报价，不重复计`), { note: `系统盘 ${diskGB}G × ${qty} 已含在 CVM 报价，不重复计` }));
+        set(cvmItem, amount, Object.assign(source('腾讯云 CVM 官网价', 'https://cloud.tencent.com/document/api/213/15726', `${hit.instanceType} · ${qty} 台 · 系统盘 ${diskGB}G`), { skuSpec: `${hit.instanceType} · ${cm.cpu}核${cm.memGB}GB · 北京 · 包年` }));
+        if (diskItem) set(diskItem, 0, Object.assign(source('腾讯云 CVM 官网价（系统盘已含）', 'https://cloud.tencent.com/document/api/213/15726', `系统盘 ${diskGB}G × ${qty} 已含在 CVM 报价，不重复计`), { note: `系统盘 ${diskGB}G × ${qty} 已含在 CVM 报价，不重复计` }));
       } catch (e) {
         warnings.push(`${cvmItem.itemId} ${cvmItem.name}：CVM 官方询价失败（${e.message}），回退知识库`);
       }
@@ -225,7 +225,7 @@ export async function officialQuote(requirement, kb, opts = {}) {
       });
       const amount = r.DiskPrice && Number(r.DiskPrice.DiscountPrice);
       if (!Number.isFinite(amount)) throw new Error('CBS 返回没有 DiskPrice.DiscountPrice');
-      set(disk, amount, source('腾讯云 CBS InquiryPriceCreateDisks', 'https://cloud.tencent.com/document/api/362/16314', `${gb}GiB · ${isGeneral ? '通用型SSD' : 'SSD'}`));
+      set(disk, amount, source('腾讯云云硬盘官网价', 'https://cloud.tencent.com/document/api/362/16314', `${gb}GiB · ${isGeneral ? '通用型SSD' : 'SSD'}`));
     } catch (e) {
       warnings.push(`${disk.itemId} ${disk.name}：CBS 官方询价失败（${e.message}），回退知识库`);
     }
@@ -251,7 +251,7 @@ export async function officialQuote(requirement, kb, opts = {}) {
       }
       const amount = Number(r.Price) / 100;
       if (!Number.isFinite(amount)) throw new Error('CDB 返回没有 Price');
-      set(it, amount, source('腾讯云 CDB DescribeDBPrice', 'https://cloud.tencent.com/document/api/236/18566', `${cm.cpu}核${cm.memGB}G · ${storage}G SSD · 一主一备`));
+      set(it, amount, source('腾讯云 MySQL 官网价', 'https://cloud.tencent.com/document/api/236/18566', `${cm.cpu}核${cm.memGB}G · ${storage}G SSD · 一主一备`));
     } catch (e) {
       warnings.push(`${it.itemId} ${it.name}：MySQL 官方询价失败（${e.message}），回退知识库`);
     }
@@ -279,7 +279,7 @@ export async function officialQuote(requirement, kb, opts = {}) {
       });
       const amount = Number(r.Price) / 100;
       if (!Number.isFinite(amount)) throw new Error('PostgreSQL 返回没有 Price');
-      set(it, amount, source('腾讯云 PostgreSQL InquiryPriceCreateDBInstances', 'https://cloud.tencent.com/document/api/409/16777', `${hit.SpecCode} · ${storage}G CLOUD_SSD`));
+      set(it, amount, source('腾讯云 PostgreSQL 官网价', 'https://cloud.tencent.com/document/api/409/16777', `${hit.SpecCode} · ${storage}G CLOUD_SSD`));
     } catch (e) {
       warnings.push(`${it.itemId} ${it.name}：PostgreSQL 官方询价失败（${e.message}），回退知识库`);
     }
@@ -299,7 +299,7 @@ export async function officialQuote(requirement, kb, opts = {}) {
       });
       const amount = Number(r.Price) / 100;
       if (!Number.isFinite(amount)) throw new Error('Redis 返回没有 Price');
-      set(it, amount, source('腾讯云 Redis InquiryPriceCreateInstance', 'https://cloud.tencent.com/document/api/239/41159', `${memGB}GB 标准架构 1主1从`));
+      set(it, amount, source('腾讯云 Redis 官网价', 'https://cloud.tencent.com/document/api/239/41159', `${memGB}GB 标准架构 1主1从`));
     } catch (e) {
       warnings.push(`${it.itemId} ${it.name}：Redis 官方询价失败（${e.message}），回退知识库`);
     }
@@ -315,7 +315,7 @@ export async function officialQuote(requirement, kb, opts = {}) {
       });
       const hourly = Number(r.Cost) / 100;
       if (!Number.isFinite(hourly)) throw new Error('TKE 返回没有 Cost');
-      set(it, hourly * YEAR_HOURS, source('腾讯云 TKE GetClusterLevelPrice', 'https://cloud.tencent.com/document/product/457/72004', `${level} · ${hourly} 元/时 × 8760`));
+      set(it, hourly * YEAR_HOURS, source('腾讯云 TKE 官网价', 'https://cloud.tencent.com/document/product/457/72004', `${level} · ${hourly} 元/时 × 8760`));
     } catch (e) {
       warnings.push(`${it.itemId} ${it.name}：TKE 官方询价失败（${e.message}），回退知识库`);
     }
@@ -337,7 +337,7 @@ export async function officialQuote(requirement, kb, opts = {}) {
       const lcu = p.LcuPrice && Number(p.LcuPrice.UnitPrice);
       if (!Number.isFinite(instance)) throw new Error('CLB 返回没有 InstancePrice.UnitPrice');
       const annual = (instance + (Number.isFinite(lcu) ? lcu : 0)) * YEAR_HOURS;
-      set(it, annual, source('腾讯云 CLB InquiryPriceCreateLoadBalancer', 'https://cloud.tencent.com/document/api/214/98697', `实例 ${instance} 元/时 + LCU ${Number.isFinite(lcu) ? lcu : 0} 元/时 × 8760`));
+      set(it, annual, source('腾讯云 CLB 官网价', 'https://cloud.tencent.com/document/api/214/98697', `实例 ${instance} 元/时 + LCU ${Number.isFinite(lcu) ? lcu : 0} 元/时 × 8760`));
     } catch (e) {
       warnings.push(`${it.itemId} ${it.name}：CLB 官方询价失败（${e.message}），回退知识库`);
     }
@@ -346,7 +346,7 @@ export async function officialQuote(requirement, kb, opts = {}) {
   // NAT：官方询价接口没有标准型参数，按定价页 0.23 元/时固定口径
   for (const it of byKey.nat || []) {
     const qty = Number(it.quantity) || 1;
-    set(it, 0.23 * YEAR_HOURS * qty, source('腾讯云 NAT 标准型定价页', 'https://cloud.tencent.com/document/product/552/18172', '0.23 元/时 × 8760（无标准型询价参数，固定口径）'));
+    set(it, 0.23 * YEAR_HOURS * qty, source('腾讯云 NAT 网关官网价', 'https://cloud.tencent.com/document/product/552/18172', '0.23 元/时 × 8760（无标准型询价参数，固定口径）'));
   }
 
   // EIP：按流量计费且已绑定，地址费 0
@@ -357,7 +357,7 @@ export async function officialQuote(requirement, kb, opts = {}) {
   // 公网出流量
   for (const it of byKey['egress-traffic'] || []) {
     const gb = Number(it.quantity) || 0;
-    set(it, 0.8 * gb * 12, source('腾讯云公网出流量定价', 'https://cloud.tencent.com/document/product/552/18172', `0.8 元/GB × ${gb}GB/月 × 12`));
+    set(it, 0.8 * gb * 12, source('腾讯云公网流量官网价', 'https://cloud.tencent.com/document/product/552/18172', `0.8 元/GB × ${gb}GB/月 × 12`));
   }
 
   // CLS：无公开询价接口，按 2GB/日 ≈ 600/年 的复核口径
@@ -366,22 +366,22 @@ export async function officialQuote(requirement, kb, opts = {}) {
     const m = text.match(/(\d{1,4})\s*(?:GB|GiB)\s*\/\s*(?:日|天)/i);
     const gbDay = m ? Number(m[1]) : null;
     if (gbDay) {
-      set(it, gbDay * 300, source('腾讯云 CLS 定价页（估算）', 'https://cloud.tencent.com/document/product/614/45803', `${gbDay}GB/日 × 300 元/GB·年（无公开询价接口）`));
+      set(it, gbDay * 300, source('腾讯云日志服务 CLS 官网价', 'https://cloud.tencent.com/document/product/614/45803', `${gbDay}GB/日 × 300 元/GB·年（无公开询价接口）`));
     } else if (/GB\s*\/\s*月/i.test(String(it.unit || '')) && Number(it.quantity) > 0) {
-      set(it, Number(it.quantity) * 10, source('腾讯云 CLS 定价页（估算）', 'https://cloud.tencent.com/document/product/614/45803', `${it.quantity}GB/月 × 10 元/GB·年（无公开询价接口）`));
+      set(it, Number(it.quantity) * 10, source('腾讯云日志服务 CLS 官网价', 'https://cloud.tencent.com/document/product/614/45803', `${it.quantity}GB/月 × 10 元/GB·年（无公开询价接口）`));
     }
   }
 
   // COS
   for (const it of byKey.cos || []) {
     const gb = Number(it.quantity) || 0;
-    set(it, 0.118 * gb * 12, source('腾讯云 COS 标准存储定价', 'https://buy.cloud.tencent.com/cos?packageType=std', `0.118 元/GB/月 × ${gb}GB × 12`));
+    set(it, 0.118 * gb * 12, source('腾讯云对象存储 COS 官网价', 'https://buy.cloud.tencent.com/cos?packageType=std', `0.118 元/GB/月 × ${gb}GB × 12`));
   }
 
   // CDN
   for (const it of byKey.cdn || []) {
     const gb = Number(it.quantity) || 0;
-    set(it, 0.21 * gb * 12, source('腾讯云 CDN 中国内地定价', 'https://cloud.tencent.com/document/product/228/2949', `0.21 元/GB × ${gb}GB/月 × 12`));
+    set(it, 0.21 * gb * 12, source('腾讯云 CDN 官网价', 'https://cloud.tencent.com/document/product/228/2949', `0.21 元/GB × ${gb}GB/月 × 12`));
   }
 
   // TKE 内网入口 / VPC 免费
