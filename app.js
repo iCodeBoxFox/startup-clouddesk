@@ -1427,19 +1427,18 @@
   /* ---------------- quote doc ---------------- */
   function quoteDocHTML(q) {
     var meta = quoteMeta(q);
-    var tiers = E.docTiers(q);
-    if (!tiers.length) tiers = [{ key: 'recommended', name: '推荐价', primary: true, discount: q.discount, dealAmount: q.dealAmount, belowFloor: false, requiresG1: false }];
-    var rec = tiers.filter(function (t) { return t.primary; })[0] || tiers[tiers.length - 1];
     var customer = Store.customer(q.customerId);
     var statusText = meta.label;
     var stamp = '';
     if (meta.label === '待 G1 审批') stamp = '<span class="doc-stamp">审批中 · 未生效</span>';
     else if (meta.label === '已锁单') stamp = '<span class="doc-stamp">G1 已锁单</span>';
     var s = Store.state.settings;
-    /* 客户版也要写清官网价的真实来源：算价 API 还是知识库快照，不能让客户以为快照是实时官网价 */
+    /* 客户版只出腾讯云官网价：官网报多少就多少；内部测算与让利空间不进入对客 PDF */
     var lineSource = q.pricingSource || ((q.lines && q.lines[0] && q.lines[0].priceSource === 'api') ? 'api' : 'kb');
-    var priceSourceLabel = q.pricingSourceLabel || (lineSource === 'api' ? '腾讯云算价 API' : '知识库快照（非实时官网价）');
+    var priceSourceLabel = q.pricingSourceLabel || (lineSource === 'api' ? '腾讯云官方算价 API' : '知识库快照（非实时官网价）');
     var priceSourceDate = (q.lines && q.lines[0] && q.lines[0].capturedAt) || '';
+    var officialTotal = (q.lines || []).reduce(function (a, l) { return a + (Number(l.officialAmount) || 0); }, 0);
+    if (!(officialTotal > 0)) officialTotal = Number(q.listAmount) || 0;
     return '<div class="doc">' +
       '<div class="doc-head"><div class="doc-brand">' + esc(s.company) + '<small>CloudDesk · 云资源与协作平台服务商</small></div>' +
         '<div class="doc-head-right"><strong>报 价 单</strong>No. ' + esc(q.no) + '<br>日期：' + esc((q.createdAt || '').slice(0, 10)) + '<br>有效期至：' + esc(q.validUntil) + '</div></div>' +
@@ -1454,59 +1453,45 @@
       '</div>' +
       (q.lines && q.lines.length
         ? (function () {
-          /* 客户版固定列：官网价与对客报价；不随任何开关渲染内部字段 */
-          var head = '<tr><th style="width:4%">#</th><th style="width:13%">项目</th><th style="width:19%">规格 / 物料</th><th style="width:6%">数量</th><th class="num" style="width:11%">原价（年）</th><th class="num" style="width:7%">官网折扣</th><th class="num" style="width:11%">折后官网价（年）</th><th class="num" style="width:11%">本单报价（年）</th></tr>';
+          /* 客户版只有官网价三列：原价、官网折扣、折后官网价；不出现任何内部字段 */
+          var head = '<tr><th style="width:4%">#</th><th style="width:14%">项目</th><th style="width:22%">规格 / 物料</th><th style="width:7%">数量</th><th class="num" style="width:14%">原价（年）</th><th class="num" style="width:9%">官网折扣</th><th class="num" style="width:14%">折后官网价（年）</th></tr>';
           var body = q.lines.map(function (l, i) {
             var off = Number(l.officialAmount != null ? l.officialAmount : l.listAmount) || 0;
-            var ours = Number(l.ourAmount != null ? l.ourAmount : l.listAmount) || 0;
             var list = Number(l.listAmount) || 0;
             return '<tr><td>' + (i + 1) + '</td><td>' + esc(l.name) + '</td><td>' + esc(l.skuSpec || l.spec || '') + (l.note ? '<br><span class="tiny muted">' + esc(l.note) + '</span>' : '') + '</td><td class="num">' + (l.qty || '') + ' ' + esc(l.unit || '') + '</td>' +
               '<td class="num">' + (list > 0 ? fmtMoney(list) : '—') + '</td><td class="num">' + fmtDiscount(l.officialDiscount) + '</td>' +
-              '<td class="num">' + fmtMoney(off) + '</td><td class="num"><b>' + fmtMoney(ours) + '</b></td></tr>';
+              '<td class="num"><b>' + fmtMoney(off) + '</b></td></tr>';
           }).join('');
-          var total = q.lines.reduce(function (a, l) { return a + (Number(l.ourAmount != null ? l.ourAmount : l.listAmount) || 0); }, 0);
           return '<h4>资源明细</h4>' +
-            '<table class="doc-lines"><thead>' + head + '</thead><tbody>' + body + '</tbody><tfoot><tr><td colspan="7" class="num"><b>本单报价合计（含税 / 年）</b></td><td class="num"><b>' + fmtMoney(total) + '</b></td></tr></tfoot></table>' +
-            '<p class="tiny muted">原价按官网标准价计（CVM 为标准月价 × 合同周期）；官网折扣 = 折后官网价 ÷ 原价；知识库只存官方折后价的物料，原价按官方价计、折扣显示「—」，不推算。官网价来源：' + esc(priceSourceLabel) + (priceSourceDate ? '（取价日期 ' + esc(priceSourceDate) + '）' : '') + '；本单报价已包含客户折扣。' +
+            '<table class="doc-lines"><thead>' + head + '</thead><tbody>' + body + '</tbody><tfoot><tr><td colspan="6" class="num"><b>官网价合计（含税 / 年）</b></td><td class="num"><b>' + fmtMoney(officialTotal) + '</b></td></tr></tfoot></table>' +
+            '<p class="tiny muted">原价按官网标准价计（CVM 为标准月价 × 合同周期）；官网折扣 = 折后官网价 ÷ 原价；知识库只存官方折后价的物料，原价按官方价计、折扣显示「—」，不推算。官网价来源：' + esc(priceSourceLabel) + (priceSourceDate ? '（取价日期 ' + esc(priceSourceDate) + '）' : '') + '；以上均为腾讯云官网价（含税 / 年）。' +
             ((q.unpriced && q.unpriced.length) ? '<br>另有 ' + q.unpriced.length + ' 项暂无官方价，未计入本报价：' + q.unpriced.map(function (u) { return esc(u.name); }).join('、') + '。需人工核价后补充。' : '') + '</p>';
         })()
         : '') +
-      '<table><thead><tr><th style="width:16%">方案</th><th>服务内容</th><th style="width:19%">合同金额（含税）</th><th style="width:24%">付款安排</th></tr></thead><tbody>' +
-        tiers.map(function (t) {
-          var isRec = !!t.primary;
-          var tierName = t.name || (t.key === 'standard' ? '标准档' : (t.key === 'recommended' ? '推荐档' : '基础档'));
-          var tierService = t.key === 'standard' ? '；含季度用量复盘、续费提醒与专属客户经理'
-            : t.key === 'recommended' ? '；含季度用量复盘与续费提醒'
-              : '；含基础工单支持，不含复盘与专属客户经理';
-          var seatSuffix = q.seats ? ((q.product.indexOf('坐席') >= 0 || q.product.indexOf('台') >= 0) ? '' : '，' + q.seats + ' 个坐席') : '';
-          return '<tr><td>' + tierName + (isRec ? '<br><span style="color:#2457f5;font-size:12px">推荐</span>' : '') + '</td><td>' + esc(q.product) + seatSuffix + tierService + '。</td><td class="num">' + fmtMoney(t.dealAmount) + '</td><td>' + (t.key === 'floor' ? '100% 预付' : '预付 ' + Math.round(q.params.prepayRatio * 100) + '%，尾款 ' + q.params.paymentDays + ' 天') + '</td></tr>';
-        }).join('') +
-      '</tbody></table>' +
       (q.lines && q.lines.length
         ? (function () {
-          /* 第二张表同样只保留官网价、对客报价与官方来源；内部字段不进入客户版 */
-          var head = '<tr><th style="width:15%">项目</th><th style="width:14%">官网单价</th><th style="width:7%">数量</th><th class="num" style="width:12%">官网价（年）</th><th class="num" style="width:12%">本单报价（年）</th><th>来源页面 / 位置</th></tr>';
+          /* 第二张表只列官网单价、官网价和官方来源 */
+          var head = '<tr><th style="width:16%">项目</th><th style="width:15%">官网单价</th><th style="width:8%">数量</th><th class="num" style="width:14%">官网价（年）</th><th>来源页面 / 位置</th></tr>';
           var body = q.lines.map(function (l) {
             var off = Number(l.officialAmount != null ? l.officialAmount : l.listAmount) || 0;
-            var ours = Number(l.ourAmount != null ? l.ourAmount : l.listAmount) || 0;
             return '<tr><td>' + esc(l.name) + '</td><td>' + fmtMoney(l.officialUnit, 2) + ' ' + esc(l.unitBasis || '') + '</td><td class="num">' + (l.qty || '') + ' ' + esc(l.unit || '') + '</td><td class="num">' + fmtMoney(off) + '</td>' +
-              '<td class="num">' + fmtMoney(ours) + '</td><td class="tiny">' + esc(l.sourceTitle || '') + (l.sourceLocator ? '<br>' + esc(l.sourceLocator) : '') + '</td></tr>';
+              '<td class="tiny">' + esc(l.sourceTitle || '') + (l.sourceLocator ? '<br>' + esc(l.sourceLocator) : '') + '</td></tr>';
           }).join('');
           return '<h4>计价依据与来源</h4><table class="doc-basis"><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
         })()
         : '') +
-      '<h4>推荐方案</h4>' +
-      '<p style="margin:0 0 6px">推荐方案：' + (rec ? (rec.name || (rec.key === 'standard' ? '标准档' : (rec.key === 'recommended' ? '推荐档' : '基础档'))) : '推荐档') + ' ' + fmtMoney(rec ? rec.dealAmount : q.dealAmount) + '（含 ' + Math.round(q.params.vatRate * 100) + '% 增值税）。含 7×12 小时工单响应、季度用量复盘、到期前 90/60/30/7 天续费提醒。</p>' +
+      '<h4>报价说明</h4>' +
+      '<p style="margin:0 0 6px">以上为腾讯云官网价合计（含税 / 年）' + fmtMoney(officialTotal) + '（含 ' + Math.round(q.params.vatRate * 100) + '% 增值税）。含 7×12 小时工单响应、季度用量复盘、到期前 90/60/30/7 天续费提醒。</p>' +
       '<h4>付款与开票</h4>' +
       '<ul class="doc-terms">' +
-        '<li>预付款：合同签署后 5 个工作日内支付 ' + Math.round(q.params.prepayRatio * 100) + '%（' + fmtMoney(q.dealAmount * q.params.prepayRatio) + '）。</li>' +
-        '<li>尾款：服务验收后 ' + q.params.paymentDays + ' 天内支付剩余 ' + fmtMoney(q.dealAmount * (1 - q.params.prepayRatio)) + '。</li>' +
+        '<li>预付款：合同签署后 5 个工作日内支付 ' + Math.round(q.params.prepayRatio * 100) + '%（' + fmtMoney(officialTotal * q.params.prepayRatio) + '）。</li>' +
+        '<li>尾款：服务验收后 ' + q.params.paymentDays + ' 天内支付剩余 ' + fmtMoney(officialTotal * (1 - q.params.prepayRatio)) + '。</li>' +
         '<li>发票：增值税专用发票，税率 ' + Math.round(q.params.vatRate * 100) + '%，收票后 10 个工作日内寄出。</li>' +
         '<li>本报价有效期至 ' + esc(q.validUntil) + '；逾期或厂商政策调整需重新核价。</li>' +
         '<li>报价不含客户侧网络改造、等保测评等第三方费用。</li>' +
       '</ul>' +
       '<div class="doc-sign"><div>甲方（盖章）<div class="line"></div>日期：</div><div>乙方（盖章）<div class="line"></div>日期：</div></div>' +
-      '<p class="doc-note">本报价由 CloudDesk 生成，快照编号 ' + esc(q.snapshotHash) + '，有效期至 ' + esc(q.validUntil) + '。本页为客户版，仅列对客报价信息；最终价格以双方盖章合同为准。</p>' +
+      '<p class="doc-note">本报价由 CloudDesk 生成，快照编号 ' + esc(q.snapshotHash) + '，有效期至 ' + esc(q.validUntil) + '。本页为客户版，仅列腾讯云官网价；最终价格以双方盖章合同为准。</p>' +
     '</div>';
   }
 

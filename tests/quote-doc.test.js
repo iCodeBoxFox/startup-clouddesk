@@ -153,9 +153,11 @@ test('AI 多行报价：本单报价低于底线进 G1', () => {
   assert.ok(/低于底线/.test(q.gate.reasons[0]), q.gate.reasons.join('；'));
 });
 
-test('源码守卫：客户版报价单用 docTiers，且金额拼接不再多一个加号', () => {
+test('源码守卫：客户版只按官网价合计，不再用内部档位；金额拼接不多加号', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
-  assert.ok(src.indexOf('E.docTiers(q)') >= 0, '报价单应改用 E.docTiers');
+  const body = sourceSlice(src, 'function quoteDocHTML(q)', '\n  function openQuoteModal');
+  assert.ok(body.indexOf('E.docTiers(q)') < 0, '客户版不应再渲染内部档位');
+  assert.ok(body.indexOf('officialTotal') >= 0, '客户版缺官网价合计');
   assert.ok(!/'\s*\+\s*\+\s*fmtMoney/.test(src), '金额前多了个一元加号，会把金额拼成 NaN');
 });
 
@@ -164,7 +166,8 @@ test('源码守卫：客户版 quoteDocHTML 永远不出现内部字段/内部�
   const body = sourceSlice(src, 'function quoteDocHTML(q)', '\n  function openQuoteModal');
   const forbidden = [
     'rebateAmount', 'markupAmount', 'profitAmount', 'profitPoints', 'costAmount', 'netProfit',
-    '渠道返点', '我方加点', '毛利', '净收入', '成本', 'showInternal'
+    '渠道返点', '我方加点', '毛利', '净收入', '成本', 'showInternal',
+    '本单报价', 'ourAmount', 'dealAmount', 'docTiers', '客户折扣', '返点', '赚点'
   ];
   forbidden.forEach((token) => {
     assert.ok(body.indexOf(token) < 0, '客户版报价单函数体出现了内部字段/字样：' + token);
@@ -175,17 +178,18 @@ test('源码守卫：客户版写清官网价来源，区分算价 API 与知识
   const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   const body = sourceSlice(src, 'function quoteDocHTML(q)', '\n  function openQuoteModal');
   assert.ok(body.indexOf('priceSourceLabel') >= 0, '客户版未按来源标注官网价');
-  assert.ok(body.indexOf('腾讯云算价 API') >= 0, '客户版缺少算价 API 来源文案');
+  assert.ok(body.indexOf('官方算价 API') >= 0, '客户版缺少官方算价 API 来源文案');
   assert.ok(body.indexOf('知识库快照（非实时官网价）') >= 0, '客户版缺少知识库快照来源文案');
   assert.ok(body.indexOf('官网价来源：') >= 0, '客户版缺少官网价来源说明');
 });
 
-test('源码守卫：客户版报价单仍保留官网价/本单报价/合计/有效期/付款', () => {
+test('源码守卫：客户版报价单只保留官网价/官网价合计/有效期/付款', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   const body = sourceSlice(src, 'function quoteDocHTML(q)', '\n  function openQuoteModal');
-  ['官网价', '本单报价', '合计', '有效期', '付款'].forEach((token) => {
+  ['官网价', '官网价合计', '合计', '有效期', '付款'].forEach((token) => {
     assert.ok(body.indexOf(token) >= 0, '客户版报价单缺少对客必要信息：' + token);
   });
+  assert.ok(body.indexOf('本单报价') < 0, '客户版不应出现我方报价');
 });
 
 test('源码守卫：AI 报价表单不再提供“报价单带赚点与来源（内部版）”开关', () => {

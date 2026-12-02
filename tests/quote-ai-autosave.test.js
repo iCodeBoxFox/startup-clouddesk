@@ -138,14 +138,17 @@ const pricing = { rebate: 0.35, targetPoints: 0.2, minPoints: 0.1, floorPrice: 2
     assert.ok(/replaceId\s*=\s*st\.savedQuoteId/.test(saveBody), '重新解析没有带 replaceId，会堆重复单');
   });
 
-  test('app.js：结果表和客户版报价单都有 原价 / 官网折扣 / 折后价 / 我们报价', () => {
+  test('app.js：结果表有 我们报价；客户版只出官网价，不再有 本单报价/我们报价', () => {
     const resultBody = bodyOf('function aiResultHTML(st) {');
     ['原价（年）', '官网折扣', '折后官网价（年）', '我们报价（年）'].forEach((h) => {
       assert.ok(resultBody.indexOf(h) >= 0, '报价结果表缺列：' + h);
     });
     const docBody = bodyOf('function quoteDocHTML(q) {');
-    ['原价（年）', '官网折扣', '折后官网价（年）', '本单报价（年）'].forEach((h) => {
-      assert.ok(docBody.indexOf(h) >= 0, '报价单缺列：' + h);
+    ['原价（年）', '官网折扣', '折后官网价（年）', '官网价合计'].forEach((h) => {
+      assert.ok(docBody.indexOf(h) >= 0, '客户版缺列：' + h);
+    });
+    ['本单报价', '我们报价'].forEach((h) => {
+      assert.ok(docBody.indexOf(h) < 0, '客户版不应出现我方报价：' + h);
     });
   });
 
