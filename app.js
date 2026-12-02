@@ -1463,7 +1463,8 @@
               '<td class="num"><b>' + fmtMoney(off) + '</b></td></tr>';
           }).join('');
           return '<h4>资源明细</h4>' +
-            '<table class="doc-lines"><thead>' + head + '</thead><tbody>' + body + '</tbody><tfoot><tr><td colspan="6" class="num"><b>官网价合计（含税 / 年）</b></td><td class="num"><b>' + fmtMoney(officialTotal) + '</b></td></tr></tfoot></table>' +
+            '<table class="doc-lines"><thead>' + head + '</thead><tbody>' + body + '</tbody></table>' +
+            '<p style="text-align:right;font-weight:700;margin:10px 0 0">官网价合计（含税 / 年） ' + fmtMoney(officialTotal) + '</p>' +
             '<p class="tiny muted">原价按官网标准价计（CVM 为标准月价 × 合同周期）；官网折扣 = 折后官网价 ÷ 原价；知识库只存官方折后价的物料，原价按官方价计、折扣显示「—」，不推算。官网价来源：' + esc(priceSourceLabel) + (priceSourceDate ? '（取价日期 ' + esc(priceSourceDate) + '）' : '') + '；以上均为腾讯云官网价（含税 / 年）。' +
             ((q.unpriced && q.unpriced.length) ? '<br>另有 ' + q.unpriced.length + ' 项暂无官方价，未计入本报价：' + q.unpriced.map(function (u) { return esc(u.name); }).join('、') + '。需人工核价后补充。' : '') + '</p>';
         })()

@@ -197,7 +197,7 @@ export async function officialQuote(requirement, kb, opts = {}) {
         });
         const amount = r.Price && r.Price.OrderPrice && Number(r.Price.OrderPrice.DiscountPrice);
         if (!Number.isFinite(amount)) throw new Error('CVM 返回没有 Price.OrderPrice.DiscountPrice');
-        set(cvmItem, amount, source('腾讯云 CVM InquiryPriceRunInstances', 'https://cloud.tencent.com/document/api/213/15726', `${hit.instanceType} · ${qty} 台 · 系统盘 ${diskGB}G`));
+        set(cvmItem, amount, Object.assign(source('腾讯云 CVM InquiryPriceRunInstances', 'https://cloud.tencent.com/document/api/213/15726', `${hit.instanceType} · ${qty} 台 · 系统盘 ${diskGB}G`), { skuSpec: `${hit.instanceType} · ${cm.cpu}核${cm.memGB}GB · 北京 · 包年` }));
         if (diskItem) set(diskItem, 0, Object.assign(source('腾讯云 CVM 询价（系统盘已含）', 'https://cloud.tencent.com/document/api/213/15726', `系统盘 ${diskGB}G × ${qty} 已含在 CVM 报价，不重复计`), { note: `系统盘 ${diskGB}G × ${qty} 已含在 CVM 报价，不重复计` }));
       } catch (e) {
         warnings.push(`${cvmItem.itemId} ${cvmItem.name}：CVM 官方询价失败（${e.message}），回退知识库`);

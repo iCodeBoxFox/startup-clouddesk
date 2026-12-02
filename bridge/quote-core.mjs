@@ -281,7 +281,7 @@ export function priceRequirement(requirement, kb, opts) {
     const line = Object.assign({}, base, {
       key,
       skuName,
-      skuSpec,
+      skuSpec: (hasApi && override.skuSpec) ? override.skuSpec : skuSpec,
       officialUnit: hasApi && qty > 0 ? round2(official / qty) : round2(officialUnit),
       unitBasis,
       annualPerQty: qty > 0 ? round2(official / qty) : 0,
@@ -328,7 +328,7 @@ export function priceRequirement(requirement, kb, opts) {
       Object.assign({}, base, { unit }),
       key,
       base.name || key,
-      (base.spec ? base.spec + ' · ' : '') + '官方算价 API',
+      (base.spec || base.name || key),
       qty > 0 ? Number(api.officialAmount) / qty : Number(api.officialAmount),
       Number(api.officialAmount),
       '元/' + unit + '/' + termLabel,
@@ -517,6 +517,13 @@ export function priceRequirement(requirement, kb, opts) {
     }
     const lineQty = (sku.pricingModel === 'spec-table' || sku.pricingModel === 'per-gb') ? 1 : cap.qty;
     const lineUnit = (sku.pricingModel === 'spec-table' || sku.pricingModel === 'per-gb') ? '套' : sku.unit;
+    let skuSpecText = sku.spec || '';
+    if (matched) {
+      if (key === 'redis') skuSpecText = matched.memGB + 'GB 主从 · 北京 · 包年';
+      else if (sku.pricingModel === 'spec-table') skuSpecText = matched.cpu + '核' + matched.memGB + 'GB ' + matched.type + '主备 · 北京 · 包年';
+      else if (key === 'cls' || sku.pricingModel === 'tiered') skuSpecText = (sku.spec || '') + ' · ' + matched.memGB + 'GB/月';
+      else skuSpecText = matched.memGB + 'GB · 北京 · 包年';
+    }
     pushLine(Object.assign({}, base, {
       qty: lineQty,
       unit: lineUnit,
@@ -526,7 +533,7 @@ export function priceRequirement(requirement, kb, opts) {
           (sku.yearDiscount && sku.yearDiscount < 1 ? ' · 年付 ' + Math.round(sku.yearDiscount * 100) / 10 + ' 折' : '')
         : (base.note || (cap.converted ? '原文 ' + qty + ' ' + (item.unit || '') : ''))).slice(0, 200)
     }), key, sku.name,
-      (matched ? (matched.cpu ? matched.cpu + '核' + matched.memGB + 'GB ' + matched.type + '主备' : matched.memGB + 'GB 主从') + ' · 北京 · 包年' : (sku.spec || '')),
+      skuSpecText,
       annual, annual, basis,
       {
         url: sku.sourceUrl || '',

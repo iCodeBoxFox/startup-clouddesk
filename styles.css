@@ -975,7 +975,10 @@ img, svg { vertical-align: middle; }
   .print-root .doc { border: 0; border-radius: 0; padding: 0; box-shadow: none; font-size: 12px; min-width: 0; }
   .print-root .report-paper { border: 0; box-shadow: none; padding: 0; max-width: none; }
   .print-root .report-chapter { break-inside: avoid; }
-  .print-root table { break-inside: avoid; }
+  /* 报价单表格允许跨页，表头每页重复；整行不拆开 */
+  .print-root table { break-inside: auto; }
+  .print-root thead { display: table-header-group; }
+  .print-root tr { break-inside: avoid; }
 }
 
 /* ---------- responsive ---------- */
