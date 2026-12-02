@@ -31,7 +31,7 @@
 3. 归一化：地域用原文或 defaults；「12 个月」「一年」→ term=year，「按月」→ term=month；「3 个公网地址」这类数量要落到每个资源行。
 4. 官方资源映射（价格由服务端算价 API 负责，你不取价）：① 优先映射到 catalog 中与需求最接近的 key；② catalog 没有、但能确定对应腾讯云官方产品时，key 写 null，并在 reason 写清官方产品名与规格，供服务端补映射；③ 不能确定就 key=null 并说明缺什么。不要打开浏览器、不要访问价格计算器或官网页面、不要获取或填写任何价格。
 5. 判断计费方式：原文出现 按量 / 后付费 / 按小时 / 按流量 → 该行 billing 写 payg，否则写 prepay（包年包月）。原文写了预计小时数就放进 note。
-6. 对每行做映射：能确定对应 catalog 里哪个 key 才填 key，不能确定写 null。云服务器工作节点这类按规格匹配的，key 写 `cvm`，spec 保留「4 核 8 GiB / 4 vCPU、8 GiB」这样的原始写法；mapping.reason 写官方资源名 + 规格（如「官方资源：CVM 标准型SA9 4核8G」）或写清为什么无法映射。
+6. 对每行做映射：能确定对应 catalog 里哪个 key 才填 key，不能确定写 null。云服务器工作节点这类按规格匹配的，key 写 `cvm`，spec 保留「4 核 8 GiB / 4 vCPU、8 GiB」这样的原始写法；客户写「SSD 云盘/云硬盘」但没点名高性能/增强/极速时，key 写 `cbs-general-ssd`（通用型 SSD），不要写 `cbs-ssd`；mapping.reason 写官方资源名 + 规格（如「官方资源：CVM 标准型SA9 4核8G」）或写清为什么无法映射。
 7. 生成 questions：只问影响报价的必要问题（缺数量、缺规格、计费方式、可用区、带宽、SLA 承诺），最多 8 条，按影响大小排序。
 8. 自检：原文每个资源行是否都在 items；有没有把预算/合计/回函要求误当资源行；mapping 的 key 是否都在 catalog；itemId 是否一一对应。
 

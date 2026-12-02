@@ -54,9 +54,26 @@ node bridge/server.mjs
 node /Users/zhangzhimin/.agents/skills/prompt-standard/scripts/lint-prompt.mjs bridge/prompts/content.md
 ```
 
-## 腾讯云算价 API（官网价主链路）
+## 腾讯云官方算价（推荐，CAM SecretId/SecretKey）
 
-报价的「官网价」只认腾讯云算价 API，不再用浏览器模拟点击价格计算器。`/quote` 的流程是：
+配置 `TENCENT_SECRET_ID` / `TENCENT_SECRET_KEY` 后，`/quote` 优先走腾讯云云 API 3.0 官方询价（TC3 签名，只读询价，不下单）：
+
+| 资源 | 官方接口 | 说明 |
+|---|---|---|
+| CVM | `cvm:InquiryPriceRunInstances` | 按知识库同规格里年价最低的机型询价；系统盘打包在实例价里，单独的系统盘行标 0「已含」 |
+| CBS | `cbs:InquiryPriceCreateDisks` | 数据盘按容量；通用型 SSD 用 `CLOUD_BSSD` |
+| MySQL | `cdb:DescribeDBPrice` | 2C8G 不可售时自动按 4C8G 询价 |
+| PostgreSQL | `postgres:InquiryPriceCreateDBInstances` | 先 `DescribeClasses` 取 SpecCode，存储 `CLOUD_SSD` |
+| Redis | `redis:InquiryPriceCreateInstance` | 6.2 标准架构，1主1从（副本数 2） |
+| TKE | `tke:GetClusterLevelPrice` | 返回分/小时，×8760 年化 |
+| CLB | `clb:InquiryPriceCreateLoadBalancer` | 按量实例费 + 1 LCU，×8760 年化 |
+| NAT / CLS / COS / CDN / 流量 | 无公开询价接口 | 按定价页固定口径，`sourceTitle` 标明，不冒充接口实时价 |
+
+官方询价按行降级：某一行失败只回退该行知识库并在 `warnings` 里说明，不整单失败。未配置 SecretId/SecretKey 时才走下面的自定义网关，再没有才回退知识库。
+
+## 自定义算价网关（可选）
+
+如果不想用 CAM 密钥，也可以配一个符合下面 HTTP 契约的算价网关。报价的「官网价」只认算价 API，不再用浏览器模拟点击价格计算器。`/quote` 的流程是：
 
 1. 大模型按 `prompts/quote.md` 把客户诉求拆成资源行，并映射到 catalog / 官方资源（模型不取价）。
 2. 服务端把资源行 POST 给算价 API，按返回的 `itemId` 取 `officialAmount`。
@@ -73,7 +90,10 @@ node /Users/zhangzhimin/.agents/skills/prompt-standard/scripts/lint-prompt.mjs b
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `TENCENT_PRICE_API_URL` | 空 | 算价接口完整 URL，必须是 http/https |
+| `TENCENT_SECRET_ID` | 空 | CAM SecretId；配置后优先走官方询价 |
+| `TENCENT_SECRET_KEY` | 空 | CAM SecretKey；只放服务端 |
+| `TENCENT_PRICE_MODE` | `official` | `official` 时启用官方询价 |
+| `TENCENT_PRICE_API_URL` | 空 | 自定义算价网关 URL（可选，必须是 http/https） |
 | `TENCENT_PRICE_API_KEY` | 空 | API Key；兼容旧名 `TENCENTCLOUD_API_KEY` |
 | `TENCENT_PRICE_TIMEOUT_MS` | `20000` | 请求超时毫秒，限制在 1000–120000 |
 

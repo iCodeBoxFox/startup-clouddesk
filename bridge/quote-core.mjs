@@ -309,6 +309,11 @@ export function priceRequirement(requirement, kb, opts) {
     line.listAmount = listAmount;
     line.officialDiscount = officialDiscount;
     line.priceSource = hasApi ? 'api' : 'kb';
+    /* 算价 API 可以给行附注（如系统盘已含在 CVM 报价里） */
+    if (hasApi && override.note) {
+      line.note = [line.note, override.note].filter(Boolean).join('；');
+      line.skuSpec = [line.skuSpec, override.note].filter(Boolean).join(' · ');
+    }
     lines.push(line);
   }
 
@@ -339,7 +344,7 @@ export function priceRequirement(requirement, kb, opts) {
     const out = [];
     lines.forEach((l) => {
       /* API 行和 KB 行不合并，避免把不同价格来源混成一行 */
-      const k = l.groupKey + '|' + (l.priceSource || 'kb');
+      const k = l.groupKey + '|' + (l.priceSource || 'kb') + (l.priceSource === 'api' ? '|' + (l.itemId || '') : '');
       const hit = byKey.get(k);
       if (!hit) { byKey.set(k, l); out.push(l); return; }
       hit.qty = round2(hit.qty + l.qty);
@@ -615,6 +620,17 @@ export function normalizeDecomposition(raw, catalog) {
   const mappedIds = new Set(mapping.map((m) => m.itemId));
   items.forEach((it) => {
     if (!mappedIds.has(it.itemId)) mapping.push({ itemId: it.itemId, key: null, reason: '模型没有给出映射' });
+  });
+  /* 口径归一：客户写「SSD 云盘/云硬盘」但没点名高性能/增强/极速时，按通用型 SSD（0.5 元/GiB/月）报价。
+     这是复核单采用的档位；真正的 SSD 云硬盘（1 元）必须显式写「高性能/增强/极速/SSD 云硬盘」才保留。 */
+  items.forEach((it) => {
+    const m = mapping.find((x) => x.itemId === it.itemId);
+    if (!m || m.key !== 'cbs-ssd') return;
+    const text = `${it.name} ${it.spec} ${it.note}`;
+    if (/SSD/i.test(text) && !/(高性能|增强型|极速型|IOPS)/.test(text)) {
+      m.key = 'cbs-general-ssd';
+      m.reason = (m.reason ? m.reason + '；' : '') + '未点名高性能/增强/极速，按通用型 SSD 计价';
+    }
   });
   return {
     customer: raw.customer ? String(raw.customer).slice(0, 80) : '',

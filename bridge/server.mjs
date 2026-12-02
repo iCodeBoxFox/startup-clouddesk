@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadKb, buildCatalog, normalizeDecomposition, priceRequirement, planPricing } from './quote-core.mjs';
 import { quoteOfficial, priceApiConfigured, priceApiInfo, requiredPriceItems, missingPriceItems } from './price-api.mjs';
+import { officialPriceConfigured, officialQuote, officialPriceInfo } from './price-official.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4318);
@@ -498,13 +499,27 @@ async function quoteWithAI(input) {
     e.code = 'NO_ITEMS';
     throw e;
   }
-  /* 官网价主链路：配置了算价 API 就必须由 API 逐行给出官方价；
-     缺行/失败直接报错，不拿知识库价格冒充官网价。未配置时才允许 KB 兜底并带 warning。 */
+  /* 官网价主链路：
+     1) 配了腾讯云 SecretId/SecretKey -> 官方云 API 询价（CVM/CBS/DB/Redis/TKE/CLB 等）；
+     2) 配了自定义算价网关 -> 原 price-api HTTP 契约；
+     3) 都没配 -> 知识库快照并明确 warning。
+     官方询价按行降级：某行失败只回退该行知识库，不整单失败；响应会列出 warnings。 */
+  const officialConfigured = officialPriceConfigured();
   const apiConfigured = priceApiConfigured();
+  let officialPrices = {};
   let officialResult = null;
   let pricingSource = 'kb';
   const pricingWarnings = [];
-  if (apiConfigured) {
+  if (officialConfigured) {
+    pricingSource = 'api';
+    const off = await officialQuote(requirement, kb, { region, term });
+    officialPrices = off.items || {};
+    pricingWarnings.push(...(off.warnings || []));
+    if (!Object.keys(officialPrices).length) {
+      pricingSource = 'kb';
+      pricingWarnings.push('官方算价没有返回任何价格，已回退知识库快照');
+    }
+  } else if (apiConfigured) {
     pricingSource = 'api';
     const needPrice = requiredPriceItems(requirement);
     if (needPrice.length) {
@@ -523,17 +538,19 @@ async function quoteWithAI(input) {
         e.details = { missing, pricingSource };
         throw e;
       }
+      officialPrices = officialResult.items;
     }
   } else {
-    pricingWarnings.push('未配置腾讯云算价 API（TENCENT_PRICE_API_URL / TENCENT_PRICE_API_KEY），官网价已回退知识库快照，不是实时官网价，不能对客声称官网价');
+    pricingWarnings.push('未配置腾讯云算价（TENCENT_SECRET_ID/TENCENT_SECRET_KEY 或 TENCENT_PRICE_API_URL），官网价已回退知识库快照，不是实时官网价，不能对客声称官网价');
   }
   const priced = priceRequirement(requirement, kb, {
     rebate,
     targetPoints,
-    officialPrices: officialResult && officialResult.ok ? officialResult.items : {}
+    officialPrices
   });
   const pricing = planPricing(priced.totals, { rebate, targetPoints, minPoints });
   pricing.pricingSource = pricingSource;
+  pricing.pricingSourceLabel = pricingSource === 'api' ? (officialConfigured ? '腾讯云官方算价 API' : '腾讯云算价 API') : '知识库快照（非实时官网价）';
   let warnings = (pricing.warnings || []).concat(pricingWarnings);
   const kbPricedLines = priced.lines.filter((l) => l.priceSource !== 'api');
   if (pricingSource === 'api' && kbPricedLines.length) {
@@ -543,9 +560,9 @@ async function quoteWithAI(input) {
   return {
     ok: true,
     pricingSource,
-    pricingSourceLabel: pricingSource === 'api' ? '腾讯云算价 API' : '知识库快照（非实时官网价）',
+    pricingSourceLabel: pricingSource === 'api' ? (officialConfigured ? '腾讯云官方算价 API' : '腾讯云算价 API') : '知识库快照（非实时官网价）',
     warnings,
-    priceApi: priceApiInfo(),
+    priceApi: officialConfigured ? officialPriceInfo() : priceApiInfo(),
     requirement,
     lines: priced.lines,
     unpriced: priced.unpriced,
@@ -1205,8 +1222,8 @@ const server = http.createServer(async (req, res) => {
         topics: { sources: ['IT之家 RSS', '钛媒体 RSS', 'Hacker News Algolia'], cacheTtlSec: TOPIC_TTL / 1000, pool: poolStats() },
         limits: { generatePerMin: 8, topicsPerMin: 40, publishPerMin: 5, dailyGenerateMax: DAILY_GENERATE_MAX, dailyGenerateUsed: genDay.n, allowedOrigins: ALLOWED_ORIGINS },
         auth: { tokenRequired: !!BRIDGE_TOKEN },
-        priceApi: priceApiInfo(),
-        quote: { pricingSource: priceApiConfigured() ? 'api' : 'kb-fallback' },
+        priceApi: officialPriceConfigured() ? officialPriceInfo() : priceApiInfo(),
+        quote: { pricingSource: (officialPriceConfigured() || priceApiConfigured()) ? 'api' : 'kb-fallback' },
         kb: (() => { const kb = quoteKb(); return { capturedAt: kb.capturedAt, serviceSkus: (kb.services.items || []).length, cvm: !!(kb.cvm && kb.cvm.regions), issues: kb.issues }; })()
       });
       return;
