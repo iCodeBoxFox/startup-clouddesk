@@ -82,63 +82,6 @@
     });
   }
 
-  function flowContent() {
-    return makeFlow('content', '内容生成 → 发布台账 → 去重', '四平台字段上限在应用层改写，台账在这里校验', function (t) {
-      var key = E.todayISO() + '|bilibili|自测选题';
-      var r1 = Store.publishContent({ platform: 'bilibili', topic: '自测选题', title: '自测：续费季报价先算底线', dedupeKey: key });
-      t.step('发布写入台账', '台账 ' + Store.state.content.ledger.length + ' 条 · 日期 ' + E.todayISO(), r1.ok === true && !!r1.entry.id);
-      var r2 = Store.publishContent({ platform: 'bilibili', topic: '自测选题', title: '重复发布', dedupeKey: key });
-      t.step('同日同平台去重', r2.reason || '未拦截', r2.ok === false);
-      var failed = Store.state.content.ledger.filter(function (x) { return x.status === 'failed'; })[0];
-      if (failed) {
-        Store.retryContent(failed.id);
-        t.step('异常队列重试', '原失败条目 ' + failed.id + ' → ' + failed.status, failed.status === 'published');
-      } else {
-        t.step('异常队列重试', '演示数据里没有失败条目', false);
-      }
-    });
-  }
-
-  function flowContentPlan() {
-    return makeFlow('content-plan', '每日计划 → 生成 → 发布状态', '7 天计划、平台轮换、换主题与发布回写', function (t) {
-      var rows = Store.ensureContentPlan(7);
-      t.step('生成未来 7 天计划', '首日 ' + rows[0].date + ' · 末日 ' + rows[6].date, rows.length === 7 && rows[0].date === E.todayISO() && E.daysBetween(rows[0].date, rows[6].date) === 6);
-      var plats = rows.map(function (r) { return r.platform; });
-      t.step('平台按天轮换', plats.join(' / '), ['bilibili', 'douyin', 'xhs', 'channels'].every(function (p) { return plats.indexOf(p) >= 0; }));
-      var first = rows[0];
-      var before = first.topic;
-      var changed = Store.shufflePlanTopic(first.id);
-      t.step('换一个主题', before + ' → ' + changed.topic, !!changed && changed.topic !== before);
-      Store.markPlanGenerated(first.id, { id: 'pack_selftest_' + Date.now() });
-      t.step('生成后计划状态', Store.planStatus(Store.planRow(first.id)) + ' · ' + first.id, Store.planStatus(Store.planRow(first.id)) === 'generated');
-      var pub = Store.publishContent({ platform: first.platform, topic: changed.topic, title: '自测计划发布', dedupeKey: E.todayISO() + '|' + first.platform + '|' + changed.topic.toLowerCase() });
-      t.step('发布回写计划状态', pub.ok ? '台账写入 · ' + Store.planStatus(Store.planRow(first.id)) : pub.reason, pub.ok === true && Store.planStatus(Store.planRow(first.id)) === 'published');
-    });
-  }
-
-  function flowTopicPool() {
-    return makeFlow('topic-pool', '选题池 → Skill 候选 → 排期 → 已用', '216 条底池、候选去重、启用后进计划、发布标记已用', function (t) {
-      var stats = Store.poolStats();
-      var pains = {};
-      Store.ensureTopicPool().forEach(function (x) { pains[x.pain] = (pains[x.pain] || 0) + 1; });
-      var six = Object.keys(pains).length;
-      t.step('底池加载', stats.total + ' 条 · ' + six + ' 类痛点 · 来源 ' + JSON.stringify(stats.sources), stats.total >= 216 && six === 6 && stats.sources['content-topics.csv'] === 216);
-      var rows = Store.ensureContentPlan(7);
-      var fps = rows.map(function (r) { return r.fingerprint; });
-      t.step('计划从池里取题且不重复', fps.join(' / '), rows.every(function (r) { return !!r.fingerprint; }) && new Set(fps).size === 7);
-      var item = { title: '自测：续费前压价先别急着让', hook: '续费前压价是最常见的一刀', audience: '20人设计工作室', pain: '续费被涨价', type: '避坑', fingerprint: '自测池-续费被涨价-避坑', source: 'last30days' };
-      var add1 = Store.addPoolItems([item], 'last30days');
-      var add2 = Store.addPoolItems([item], 'last30days');
-      t.step('候选入池并按指纹去重', '首次 +' + add1.added + ' · 重复 +' + add2.added + ' · 跳过 ' + add2.skipped, add1.added === 1 && add2.added === 0);
-      var row = Store.ensureContentPlan(7)[1];
-      row.topic = item.title; row.points = ['a', 'b', 'c']; row.fingerprint = item.fingerprint; row.generatedAt = ''; row.poolId = 'S-test';
-      Store.save();
-      var led = Store.publishContent({ platform: row.platform, topic: item.title, title: '自测池发布', dedupeKey: E.todayISO() + '|' + row.platform + '|' + item.title.toLowerCase() });
-      var used = Store.ensureTopicPool().find(function (x) { return x.fingerprint === item.fingerprint; });
-      t.step('发布后标记已用', led.ok ? '台账写入 · 池状态 ' + used.status : led.reason, led.ok === true && used.status === 'used');
-    });
-  }
-
   function flowReport() {
     return makeFlow('report', '诊断报告 → 12 章入库', '报告生成后保留章节、指标与 HTML 产物', function (t) {
       var chapters = [];
@@ -164,7 +107,7 @@
       try { localStorage.removeItem(Store.KEY); } catch (e) { /* ignore */ }
       Store.state = null;
       Store.loadDemo();
-      flows = [flowQuote(), flowRenewal(), flowLead(), flowContent(), flowContentPlan(), flowTopicPool(), flowReport()];
+      flows = [flowQuote(), flowRenewal(), flowLead(), flowReport()];
     } finally {
       try {
         if (backup == null) localStorage.removeItem(Store.KEY);

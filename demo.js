@@ -78,7 +78,6 @@
       quotes: [],
       leads: [],
       reports: [],
-      content: { drafts: [], ledger: [], plan: [], pool: [] },
       audit: [],
       seq: { quote: 1034, customer: 0, lead: 0 }
     };
@@ -246,18 +245,11 @@
       }
     ];
 
-    var ledger = [
-      { id: 'ct1', date: day(-3), platform: 'bilibili', topic: '续费季报价', title: '续费季报价：三步算清一单到底赚多少', status: 'published', dedupeKey: day(-3) + '|bilibili|续费季报价', views: 3120 },
-      { id: 'ct2', date: day(-2), platform: 'xhs', topic: '代理商报价翻车', title: '报价少算返佣，这一单白干', status: 'published', dedupeKey: day(-2) + '|xhs|代理商报价翻车', views: 1840 },
-      { id: 'ct3', date: day(-1), platform: 'douyin', topic: '云代理商的账期', title: '账期 90 天，你的净利还剩多少', status: 'failed', dedupeKey: day(-1) + '|douyin|云代理商的账期', error: '登录态失效，已转异常队列' }
-    ];
-
     var audit = [
       { id: 'a1', at: dt(0, '09:05'), actor: '你', action: '新建报价草稿', detail: '上海澄明教育 · WorkBuddy 120 坐席 · CD-' + today.slice(0, 4) + '-1033', tag: 'quote', ref: 'q3' },
       { id: 'a2', at: dt(1, '18:20'), actor: '系统', action: '续费提醒已发送', detail: '杭州云启 · 距到期 8 天 · 企微', tag: 'renewal', ref: 'c1' },
       { id: 'a3', at: dt(2, '16:40'), actor: '你', action: '提交 G1 审批', detail: '苏州智造云 · 报价低于底价，待张明远审批', tag: 'quote', ref: 'q2' },
       { id: 'a4', at: dt(2, '10:12'), actor: '系统', action: '线索自动承接', detail: '林哲（杭州数澜科技）来自测算器，30 秒内已发欢迎语并打 4 个标签', tag: 'lead', ref: 'l1' },
-      { id: 'a5', at: dt(3, '11:30'), actor: '系统', action: '内容发布成功', detail: 'B站《续费季报价：三步算清一单到底赚多少》', tag: 'content', ref: 'ct1' },
       { id: 'a6', at: dt(37, '09:12'), actor: '张明远', action: 'G1 审批通过并锁单', detail: '杭州云启 · CD-' + today.slice(0, 4) + '-1031 · 净利率 21.1%', tag: 'quote', ref: 'q1' },
       { id: 'a7', at: dt(17, '09:40'), actor: '张明远', action: 'G1 审批驳回', detail: '无锡衡远 · 折后净收入为负，驳回破价申请', tag: 'quote', ref: 'q5' },
       { id: 'a8', at: dt(46, '15:10'), actor: '你', action: '报价单已过期', detail: '宁波甬商 · CD-' + today.slice(0, 4) + '-1029 · 有效期 14 天', tag: 'quote', ref: 'q4' }
@@ -284,7 +276,6 @@
       customers: customers,
       quotes: quotes,
       leads: leads,
-      content: { drafts: [], ledger: ledger, plan: [] },
       audit: audit,
       seq: { quote: 1034, customer: 10, lead: 5 }
     };

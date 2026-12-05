@@ -21,6 +21,4 @@ insert or replace into config(key, value) values
   ('TENCENT_PRICE_TIMEOUT_MS', '20000'),
   ('ALLOW_ORIGINS', 'http://101.200.189.184,http://127.0.0.1:4173,http://localhost:4173,https://icodeboxfox.github.io,null'),
   ('DAILY_GENERATE_MAX', '200'),
-  ('BRIDGE_TOKEN', ''),
-  ('PUBLISH_AUTO', '0'),
-  ('HEADLESS', '0');
+  ('BRIDGE_TOKEN', '');

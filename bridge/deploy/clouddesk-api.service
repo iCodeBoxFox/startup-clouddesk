@@ -1,5 +1,5 @@
 [Unit]
-Description=CloudDesk capability API (topics / LLM / publish)
+Description=CloudDesk capability API (requirement / quote)
 After=network.target clouddesk-config.service
 Requires=clouddesk-config.service
 

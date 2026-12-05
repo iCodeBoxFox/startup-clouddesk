@@ -26,13 +26,13 @@ function test(name, fn) {
 
 console.log('\nCloudDesk 正式数据清理单测\n');
 
-test('正式 empty 种子没有客户、报价、线索、内容与审计', () => {
+test('正式 empty 种子没有客户、报价、线索与审计', () => {
   const s = Seed.empty();
   assert.deepStrictEqual(s.customers, []);
   assert.deepStrictEqual(s.quotes, []);
   assert.deepStrictEqual(s.leads, []);
   assert.deepStrictEqual(s.audit, []);
-  assert.deepStrictEqual(s.content.ledger, []);
+  assert.strictEqual(s.content, undefined);
   assert.strictEqual(s.settings.company, '云渠道商');
   assert.strictEqual(s.settings.approver, '');
 });
@@ -44,7 +44,6 @@ test('首次加载用 empty，不再写入演示数据', () => {
   assert.strictEqual(s.quotes.length, 0);
   assert.strictEqual(s.leads.length, 0);
   assert.strictEqual(s.audit.length, 0);
-  assert.strictEqual(s.content.ledger.length, 0);
 });
 
 test('旧演示数据在加载时被清除', () => {
@@ -55,7 +54,6 @@ test('旧演示数据在加载时被清除', () => {
   assert.strictEqual(s.quotes.length, 0, 'quotes=' + s.quotes.length);
   assert.strictEqual(s.leads.length, 0, 'leads=' + s.leads.length);
   assert.strictEqual(s.audit.length, 0, 'audit=' + s.audit.length);
-  assert.strictEqual(s.content.ledger.length, 0, 'ledger=' + s.content.ledger.length);
   assert.strictEqual(s.settings.company, '云渠道商');
 });
 

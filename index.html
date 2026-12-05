@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="dsh-design" content="web">
 <title>CloudDesk · 云渠道商报价与续费中台</title>
-<meta name="description" content="给腾讯云 / WorkBuddy 代理商的报价与续费中台：算清底价与净收入，三档报价单 + G1 审批锁单，续费自动提醒，内容与线索一条链。">
+<meta name="description" content="给腾讯云 / WorkBuddy 代理商的报价与续费中台：算清底价与净收入，三档报价单 + G1 审批锁单，续费自动提醒与线索承接一条链。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B1220'/%3E%3Cpath d='M9 20.5 16 8l7 12.5' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M11.5 20.5h9' stroke='%236E8CFF' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
 <meta name="theme-color" content="#0b1220">
 <link rel="stylesheet" href="tokens.css">
-<link rel="stylesheet" href="styles.css?v=20261202u2">
+<link rel="stylesheet" href="styles.css?v=20261205a">
 </head>
 <body>
 
@@ -60,12 +60,11 @@
       <a class="nav-item" href="#/quotes" data-view="quotes"><svg><use href="#i-file"/></svg><span>报价单与审批</span><b class="nav-badge" data-badge="pending" hidden>0</b></a>
       <a class="nav-item" href="#/customers" data-view="customers"><svg><use href="#i-users"/></svg><span>客户与续费</span><b class="nav-badge" data-badge="renewals" hidden>0</b></a>
       <a class="nav-item" href="#/leads" data-view="leads"><svg><use href="#i-inbox"/></svg><span>线索承接</span></a>
-      <a class="nav-item" href="#/content" data-view="content"><svg><use href="#i-send"/></svg><span>内容发布</span></a>
       <a class="nav-item" href="#/report" data-view="report"><svg><use href="#i-report"/></svg><span>诊断报告</span></a>
       <a class="nav-item" href="#/settings" data-view="settings"><svg><use href="#i-settings"/></svg><span>规则与设置</span></a>
     </nav>
 
-    <a class="bridge-chip" id="bridgeChip" href="#/settings" data-status="checking" title="能力服务：选题抓取 / 大模型 / 真实发布">
+    <a class="bridge-chip" id="bridgeChip" href="#/settings" data-status="checking" title="能力服务：大模型拆诉求 / 腾讯云官方算价">
       <span class="dot" aria-hidden="true"></span><span id="bridgeText">能力服务检测中</span>
     </a>
 
@@ -77,7 +76,7 @@
           <span>专业版 · 8 坐席 · 浏览器数据</span>
         </div>
       </div>
-      <p class="sidebar-note">报价 / 续费 / 内容 / 线索<br>一条链在线上跑，客户台账存浏览器。</p>
+      <p class="sidebar-note">报价 / 续费 / 线索 / 诊断<br>一条链在线上跑，客户台账存浏览器。</p>
     </div>
   </aside>
 
@@ -98,12 +97,11 @@
 <div id="printRoot" class="print-root" aria-hidden="true"></div>
 
 <script src="engine.js?v=20261202g"></script>
-<script src="seed.js?v=20261202c"></script>
-<script src="topics-pool.js?v=20261202c"></script>
-<script src="store.js?v=20261202f1"></script>
+<script src="seed.js?v=20261205a"></script>
+<script src="store.js?v=20261205a"></script>
 <script src="req-parse.js?v=20261202d"></script>
-<script src="app.js?v=20261202f2"></script>
-<script src="app-views.js?v=20261202t"></script>
+<script src="app.js?v=20261205b"></script>
+<script src="app-views.js?v=20261205a"></script>
 <script src="kb-cvm-prices.js?v=20261202c"></script>
 <script src="kb.js?v=20261202c"></script>
 

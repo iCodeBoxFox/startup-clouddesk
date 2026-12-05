@@ -225,22 +225,18 @@
     if (ws && st.settings) ws.textContent = (st.settings.shortName || '云渠道商');
   }
 
-  /* ---------------- 本机能力服务（抓取 / 大模型 / 真实发布） ---------------- */
+  /* ---------------- 本机能力服务（大模型拆诉求 / 腾讯云算价） ---------------- */
   var BRIDGE_URL_KEY = 'clouddesk.bridge.url';
   var BRIDGE_TOKEN_KEY = 'clouddesk.bridge.token';
-  var BRIDGE_AUTO_KEY = 'clouddesk.bridge.auto';
   CD.bridge = {
     status: 'idle', info: null, error: '', lastCheck: 0, _p: null,
     config: function () {
-      var url = this.defaultUrl(), token = '', auto = false, savedAuto = null;
+      var url = this.defaultUrl(), token = '';
       try {
         url = localStorage.getItem(BRIDGE_URL_KEY) || url;
         token = localStorage.getItem(BRIDGE_TOKEN_KEY) || '';
-        savedAuto = localStorage.getItem(BRIDGE_AUTO_KEY);
       } catch (e) {}
-      if (savedAuto === '0' || savedAuto === '1') auto = savedAuto === '1';
-      else auto = !!(this.info && this.info.publish && this.info.publish.auto);
-      return { url: url.replace(/\/+$/, ''), token: token, auto: auto };
+      return { url: url.replace(/\/+$/, ''), token: token };
     },
     defaultUrl: function () {
       if (typeof window !== 'undefined' && window.CLOUDDESK_BRIDGE_URL) return String(window.CLOUDDESK_BRIDGE_URL).replace(/\/+$/, '');
@@ -252,18 +248,16 @@
         return location.origin + '/clouddesk-api';
       } catch (e) { return 'http://127.0.0.1:4318'; }
     },
-    save: function (url, token, auto) {
+    save: function (url, token) {
       try {
         localStorage.setItem(BRIDGE_URL_KEY, String(url || '').trim().replace(/\/+$/, ''));
         localStorage.setItem(BRIDGE_TOKEN_KEY, String(token || '').trim());
-        localStorage.setItem(BRIDGE_AUTO_KEY, auto ? '1' : '0');
       } catch (e) {}
       this.status = 'idle'; this.info = null; this.error = ''; this.lastCheck = 0;
       updateBridgeChip();
     },
     online: function () { return this.status === 'online' && !!this.info; },
     ai: function () { return this.online() && this.info.llm && this.info.llm.configured; },
-    canPublish: function () { return this.online() && this.info.publish && this.info.publish.chrome; },
     /* 健康检查：先试当前配置的地址，失败再试默认地址；失败后自动重试 3 次（2s/6s/15s），
        避免服务刚重启或页面开得早就一直显示「未连接」。 */
     check: function (force) {
@@ -300,7 +294,7 @@
           self.info = hit.data; self.status = 'online'; self.error = ''; self.lastCheck = Date.now();
           self.retry = 0; self.usedUrl = hit.url;
           updateBridgeChip();
-          if (typeof CD.refresh === 'function' && /(content|settings|quote)/.test(location.hash)) CD.refresh();
+          if (typeof CD.refresh === 'function' && /(settings|quote)/.test(location.hash)) CD.refresh();
           return hit.data;
         })
         .catch(function (err) {
@@ -308,7 +302,7 @@
           self.error = ((err && err.message) || '连接失败') + '（' + cfg.url + '）';
           self.lastCheck = Date.now();
           updateBridgeChip();
-          if (typeof CD.refresh === 'function' && /(content|settings|quote)/.test(location.hash)) CD.refresh();
+          if (typeof CD.refresh === 'function' && /(settings|quote)/.test(location.hash)) CD.refresh();
           var deltas = [2000, 6000, 15000];
           var n = self.retry || 0;
           if (n < deltas.length) {
@@ -352,7 +346,7 @@
         });
       }).catch(function (err) {
         clearTimeout(timer);
-        if (err && err.name === 'AbortError') throw new Error('本机服务响应超时');
+        if (err && err.name === 'AbortError') throw new Error('能力服务响应超时');
         throw err;
       });
     }
@@ -362,12 +356,12 @@
     var chip = $('#bridgeChip');
     if (!chip) return;
     var b = CD.bridge;
-    var text = '本机服务检测中';
+    var text = '能力服务检测中';
     var state = 'checking';
     if (b.status === 'online' && b.info) {
-      if (b.info.llm && b.info.llm.configured) { text = '本机服务在线 · AI 已配置'; state = 'ai'; }
-      else { text = '本机服务在线 · 模型未配置'; state = 'online'; }
-    } else if (b.status === 'offline') { text = '本机服务未连接'; state = 'offline'; }
+      if (b.info.llm && b.info.llm.configured) { text = '能力服务在线 · AI 已配置'; state = 'ai'; }
+      else { text = '能力服务在线 · 模型未配置'; state = 'online'; }
+    } else if (b.status === 'offline') { text = '能力服务未连接'; state = 'offline'; }
     chip.setAttribute('data-status', state);
     var label = $('#bridgeText');
     if (label) label.textContent = text;
@@ -460,7 +454,6 @@
     var netMargin = revenue > 0 ? net / revenue : 0;
     var pending = st.quotes.filter(function (q) { return E.quoteStatus(q, today()) === 'pending'; });
     var pendingAmount = pending.reduce(function (a, q) { return a + q.dealAmount; }, 0);
-    var failedContent = st.content.ledger.filter(function (x) { return x.status === 'failed'; }).length;
     var newLeads = st.leads.filter(function (l) { return l.status === 'new'; }).length;
 
     var buckets = [
@@ -487,9 +480,8 @@
     st.customers.filter(function (c) { return c.status === 'active' && E.renewalInfo(c.expiry, today()).daysLeft < 0; }).forEach(function (c) {
       todos.push({ ico: 'alert', cls: 'danger', title: c.name + ' 已过期 ' + Math.abs(E.renewalInfo(c.expiry, today()).daysLeft) + ' 天', meta: '年费 ' + fmtMoney(c.annualFee) + ' · 未续费', action: '<button class="btn btn-outline btn-sm" data-action="open-customer" data-id="' + c.id + '">去处理</button>' });
     });
-    if (failedContent) todos.push({ ico: 'alert', cls: 'warn', title: '内容发布有 ' + failedContent + ' 条失败', meta: '登录态失效，已进异常队列', action: '<a class="btn btn-outline btn-sm" href="#/content">去重试</a>' });
     if (newLeads) todos.push({ ico: 'inbox', cls: 'info', title: newLeads + ' 条新线索已自动欢迎', meta: '7 天培育序列进行中', action: '<a class="btn btn-outline btn-sm" href="#/leads">看线索</a>' });
-    if (!todos.length) todos.push({ ico: 'check', cls: 'ok', title: '今天没有待处理事项', meta: '报价、续费、内容队列都清空了', action: '' });
+    if (!todos.length) todos.push({ ico: 'check', cls: 'ok', title: '今天没有待处理事项', meta: '报价、续费、线索队列都清空了', action: '' });
 
     var renew = act.filter(function (c) { return E.renewalInfo(c.expiry, today()).daysLeft <= 90; });
     var funnel = [
@@ -518,7 +510,7 @@
         '<div class="hero-main">' +
           '<p class="hero-eyebrow">腾讯云 / WorkBuddy 渠道商中台</p>' +
           '<h2 id="heroTitle"><span class="hl">这一单最低能报多少，</span><span class="hl"><em>先算清楚再开口</em></span></h2>' +
-          '<p>把标价、成本、返佣、预付、账期和税放进同一个算式，反推最低成交价；报价单三档、G1 审批锁单、续费提醒和内容线索都在这张工作台上。报价算错一单，比少一个客户更贵。</p>' +
+          '<p>把标价、成本、返佣、预付、账期和税放进同一个算式，反推最低成交价；报价单三档、G1 审批锁单、续费提醒和线索承接都在这张工作台上。报价算错一单，比少一个客户更贵。</p>' +
           '<div class="hero-actions">' +
             '<a class="btn btn-light btn-lg" href="#/quote">' + icon('calc') + '算这一单</a>' +
             '<a class="btn btn-ghost-light btn-lg" href="#/customers?filter=30">' + icon('clock') + '看续费风险</a>' +
@@ -547,7 +539,7 @@
         '<div class="stat"><div class="stat-label">本季净收入（预估）<span>' + icon('report') + '</span></div><div class="stat-value">' + fmtMoney(net) + '</div><div class="stat-foot"><span class="up">' + fmtPct(netMargin, 1) + '</span> 净利率 · ' + act.length + ' 个在管客户</div></div>' +
         '<div class="stat"><div class="stat-label">待 G1 审批<span>' + icon('lock') + '</span></div><div class="stat-value">' + pending.length + ' 张</div><div class="stat-foot">' + (pending.length ? '涉及合同额 ' + fmtMoney(pendingAmount) : '没有卡在审批的报价') + '</div></div>' +
         '<div class="stat"><div class="stat-label">30 天内到期<span>' + icon('clock') + '</span></div><div class="stat-value">' + due30 + ' 家</div><div class="stat-foot">' + (expiredCount ? expiredCount + ' 家已过期' : (minDays != null ? '最近 ' + minDays + ' 天后到期' : '暂无近期到期')) + (expiredCount && minDays != null ? ' · 最近 ' + minDays + ' 天后到期' : '') + '</div></div>' +
-        '<div class="stat"><div class="stat-label">内容异常队列<span>' + icon('send') + '</span></div><div class="stat-value">' + failedContent + ' 条</div><div class="stat-foot">' + (failedContent ? '登录态失效，需重试' : '四平台台账正常') + '</div></div>' +
+        '<div class="stat"><div class="stat-label">待跟进线索<span>' + icon('inbox') + '</span></div><div class="stat-value">' + newLeads + ' 条</div><div class="stat-foot">' + (newLeads ? '自动欢迎已发，7 天培育中' : '线索队列已清空') + '</div></div>' +
       '</div>' +
 
       '<div class="grid-2">' +
@@ -583,7 +575,7 @@
         '</div><p class="help mt-3">净收入 = 不含税收入 − 不含税成本 + 厂商返佣 − 资金占用 − 交付成本。通用 CRM 不会替你算这一层。</p></div></div>' +
       '</div>' +
 
-      '<div class="card mt-4"><div class="card-head"><div><h3>最近动作</h3><div class="sub">报价、审批、续费、线索、内容都留痕</div></div></div>' +
+      '<div class="card mt-4"><div class="card-head"><div><h3>最近动作</h3><div class="sub">报价、审批、续费、线索都留痕</div></div></div>' +
         '<div class="table-wrap"><table class="data-table"><thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>明细</th></tr></thead><tbody>' +
           recent.map(function (a) {
             return '<tr><td class="nowrap muted">' + esc(a.at) + '</td><td class="nowrap">' + esc(a.actor) + '</td><td class="nowrap">' + esc(a.action) + '</td><td class="muted">' + esc(a.detail) + '</td></tr>';
